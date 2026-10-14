@@ -1,0 +1,22 @@
+# Auto-detect text files and normalize line endings to LF on commit. This is
+# checkout-safe for existing content because the repo has been committed with
+# LF throughout (verified on 0020 SQL, .sh evidence scripts, and the entire
+# Plan-1 branch — see S-1 in the final-review notes).
+* text=auto eol=lf
+
+# Source files — always LF.
+*.{ts,tsx,js,jsx,mjs,cjs,json,md,html,css,scss,yml,yaml,toml,sh,bash} text eol=lf
+*.sql text eol=lf
+*.capnp text eol=lf
+
+# Binary files — never normalized.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.svg binary
+*.woff binary
+*.woff2 binary
+*.pdf binary
+*.zip binary

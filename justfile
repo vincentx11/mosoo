@@ -174,3 +174,21 @@ clean:
     fd -u -t d -F node_modules . -X rm -rf
     fd -u -t d -F dist . -X rm -rf
     fd -u -t d -F .tmp . -X rm -rf
+
+# Bundle the API worker for standalone workerd.
+selfhost:bundle:
+    mkdir -p target/selfhost
+    cd apps/api && ../../node_modules/.bin/vp exec wrangler deploy --dry-run --outdir ../../target/selfhost --containers-rollout=none
+    mv target/selfhost/index.js target/selfhost/bundle.js
+
+# Run the self-host stack locally (requires a configured MOSOO_SELFHOST_CONFIG).
+selfhost:dev: selfhost:bundle
+    MOSOO_SELFHOST_CONFIG="$(cat apps/selfhost/selfhost.config.example.json)" bun apps/selfhost/bin/launcher.ts
+
+# Bring up the MinIO container used by the self-host stack (idempotent).
+selfhost:minio:
+    docker start mosoo-minio 2>/dev/null || docker run -d --rm --name mosoo-minio -p 9000:9000 -p 9001:9001 -e MINIO_ROOT_USER=mosoo -e MINIO_ROOT_PASSWORD=mosoosecret minio/minio:latest server /data --console-address ":9001"
+
+# Run the self-host loopback acceptance e2e (requires MOSOO_SELFHOST_ACCEPTANCE=1).
+selfhost:e2e: selfhost:minio selfhost:bundle
+    MOSOO_SELFHOST_ACCEPTANCE=1 bun test apps/selfhost/tests/acceptance.test.ts

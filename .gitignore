@@ -6,10 +6,15 @@ node_modules
 .envrc
 .local/
 dist
+target/
 .DS_Store
 playwright-report
 test-results
 tools/dead-code/logs/
+.playwright-cli
 
 # Coding-agent task ledgers are local working state, not repository artifacts.
 progress.md
+
+# Superpowers working docs (plans/specs/evidence) stay on disk but are not repository artifacts.
+docs/superpowers/

@@ -30,6 +30,7 @@
         "@mosoo/observability": "workspace:*",
         "@mosoo/runtime-catalog": "workspace:*",
         "@mosoo/runtime-events": "workspace:*",
+        "@mosoo/selfhost": "workspace:*",
         "@mosoo/session-policy": "workspace:*",
         "@mosoo/skill-package": "workspace:*",
         "@orpc/server": "^1.15.0",
@@ -74,6 +75,20 @@
         "opencode-ai": "1.18.25",
         "typescript": "^7.0.2",
         "vite-plus": "0.3.0",
+      },
+    },
+    "apps/selfhost": {
+      "name": "@mosoo/selfhost",
+      "dependencies": {
+        "aws4fetch": "^1.0.20",
+        "zod": "^4.5.4",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.4.0",
+        "@types/node": "^26.6.5",
+        "typescript": "^6.0.3",
+        "vite-plus": "^0.1.24",
+        "workerd": "^1.20260811.1",
       },
     },
     "apps/web": {
@@ -803,6 +818,8 @@
     "@mosoo/runtime-catalog": ["@mosoo/runtime-catalog@workspace:pkgs/runtime-catalog"],
 
     "@mosoo/runtime-events": ["@mosoo/runtime-events@workspace:pkgs/runtime-events"],
+
+    "@mosoo/selfhost": ["@mosoo/selfhost@workspace:apps/selfhost"],
 
     "@mosoo/session-policy": ["@mosoo/session-policy@workspace:pkgs/session-policy"],
 
