@@ -1,0 +1,29 @@
+{
+  "name": "@mosoo/selfhost",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./config": "./src/config.ts",
+    "./d1/client": "./src/d1/client.ts",
+    "./d1/wire": "./src/d1/wire.ts",
+    "./r2": "./src/r2/index.ts",
+    "./queue/engine": "./src/queue/engine.ts",
+    "./sandbox/squid": "./src/sandbox/squid.ts"
+  },
+  "scripts": {
+    "test": "vp exec bun test tests",
+    "tc": "vp exec tsc --noEmit"
+  },
+  "dependencies": {
+    "aws4fetch": "^1.0.20",
+    "zod": "^4.5.4"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.0",
+    "@types/node": "^26.6.5",
+    "typescript": "^6.0.3",
+    "vite-plus": "^0.1.24",
+    "workerd": "^1.20260811.1"
+  }
+}
