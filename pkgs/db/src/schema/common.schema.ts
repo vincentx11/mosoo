@@ -8,6 +8,7 @@ export * from "./mcp.schema";
 export * from "./organization.schema";
 export * from "./project.schema";
 export * from "./public-api.schema";
+export * from "./queue-delivery.schema";
 export * from "./runtime.schema";
 export * from "./skill.schema";
 export * from "./user.schema";
