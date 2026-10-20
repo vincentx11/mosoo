@@ -13,6 +13,7 @@ import {
   runWithApiLogContext,
 } from "../../../../platform/cloudflare/logger";
 import type { ApiBindings } from "../../../../platform/cloudflare/worker-types";
+import { withSelfHostAdaptersForDurableObject } from "../../../../platform/selfhost/adapters";
 import { isTruthy } from "../../../../shared/truthiness";
 import { decodeAndHashBootToken } from "../runtime-boot-token";
 import { claimDriverInstanceByBootTokenHash } from "./driver-instance-token.repository";
@@ -38,6 +39,7 @@ function toErrorMessage(error: unknown, defaultMessage = "Unknown error."): stri
 export class DriverInstance extends DurableObject {
   #destroyed = false;
   readonly #controllers: DriverInstanceRpcControllers;
+  readonly #env: ApiBindings;
   readonly #identity = new DurableObjectIdentity({
     mismatchMessage: "Driver instance id does not match the active Durable Object.",
     requiredMessage: "Driver instance id is required.",
@@ -50,15 +52,21 @@ export class DriverInstance extends DurableObject {
   constructor(ctx: DurableObjectState, env: ApiBindings) {
     super(ctx, env);
 
+    // R-P2-48: the runtime hands DOs the raw worker env; overlay the self-host adapters
+    // once here so every DB-bound consumer below sees the sidecar bindings. This must
+    // not shadow or mutate the base-class this.env.
+    const overlaidEnv = withSelfHostAdaptersForDurableObject(ctx, env);
+    this.#env = overlaidEnv;
+
     this.#state = new DriverInstanceRuntimeState(ctx);
     this.#sockets = new DriverInstanceSocketRegistry(ctx);
     this.#terminalState = new DriverInstanceTerminalStateCoordinator({
-      env,
+      env: overlaidEnv,
       state: this.#state,
       withRuntimeLogContext: (fn) => this.#withRuntimeLogContext(fn),
     });
     const dependencies: DriverInstanceRpcControllerDependencies = {
-      env,
+      env: overlaidEnv,
       finalizeTerminalState: async () => this.#terminalState.finalize(),
       sockets: this.#sockets,
       state: this.#state,
@@ -229,14 +237,14 @@ export class DriverInstance extends DurableObject {
       await this.#state.resetForReuse();
     }
 
-    const claim = await claimDriverInstanceByBootTokenHash(this.env, bootTokenHash);
+    const claim = await claimDriverInstanceByBootTokenHash(this.#env, bootTokenHash);
 
     if (claim === null || claim.driverInstanceId !== this.#state.requireDriverInstanceId()) {
       return Response.json({ error: "Boot token is invalid." }, { status: 401 });
     }
 
     const connectionId = createPlatformId();
-    const connected = await markDriverInstanceConnected(this.env, {
+    const connected = await markDriverInstanceConnected(this.#env, {
       bootTokenHash,
       connectionId,
       driverInstanceId: this.#state.requireDriverInstanceId(),
@@ -284,7 +292,7 @@ export class DriverInstance extends DurableObject {
 
       if (this.#state.terminalized) {
         await this.#terminalState.finalize();
-        const status = await getDriverInstanceStatus(this.env, this.#state.driverInstanceId);
+        const status = await getDriverInstanceStatus(this.#env, this.#state.driverInstanceId);
 
         if (status === "provisioning" || status === "connecting" || status === "ready") {
           await this.#state.resetForReuse();

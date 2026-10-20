@@ -12,6 +12,7 @@
   "dependencies": {
     "@cloudflare/sandbox": "0.12.9",
     "@mosoo/ag-ui-session": "workspace:*",
+    "@mosoo/selfhost": "workspace:*",
     "@mosoo/agent-driver": "workspace:*",
     "@mosoo/agent-package": "workspace:*",
     "@mosoo/contracts": "workspace:*",

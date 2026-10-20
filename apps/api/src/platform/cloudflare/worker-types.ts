@@ -29,16 +29,33 @@ interface OptionalSkillsShBindings {
   SKILLS_SH_API_TOKEN?: string;
 }
 
+interface OptionalDevelopmentAuthBindings {
+  // "true" forces the @mosoo.ai development login backdoor on beyond a
+  // loopback origin. The self-host stack renders it from MOSOO_DEV_BACKDOOR
+  // in docker/.env. Development/PoC only — never set on a reachable deploy.
+  MOSOO_DEV_BACKDOOR?: string;
+}
+
+interface OptionalVendorProbeBindings {
+  // "true" relaxes model-provider base-URL validation: http:// + local/private
+  // hosts become probeable (LAN Ollama/vLLM gateways). The self-host stack
+  // renders it from MOSOO_VENDOR_PROBE_RELAXED in docker/.env. Accepted SSRF
+  // trade-off on trusted networks only; Cloudflare deploys never set it.
+  MOSOO_VENDOR_PROBE_RELAXED?: string;
+}
+
 interface OptionalRuntimeSubjectPlatformBindings {
   runtimeSubjectHandleFactory?: (runtimeSubjectId: string) => unknown;
 }
 
 export type ApiBindings = Env &
   ApiCommandQueueBinding &
+  OptionalDevelopmentAuthBindings &
   OptionalLocalProviderFetchProxyBindings &
   OptionalProductAnalyticsBindings &
   OptionalRuntimeBindings &
   OptionalSkillsShBindings &
+  OptionalVendorProbeBindings &
   OptionalRuntimeSubjectPlatformBindings;
 
 export interface ApiGatewayEnvironment {

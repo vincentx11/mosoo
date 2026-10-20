@@ -7,6 +7,7 @@ import {
   runWithApiLogContext,
 } from "../../../../platform/cloudflare/logger";
 import type { ApiBindings } from "../../../../platform/cloudflare/worker-types";
+import { withSelfHostAdaptersForDurableObject } from "../../../../platform/selfhost/adapters";
 import { SessionPublicEventSocketHub } from "./public-event-socket-hub";
 import { SESSION_ID_HEADER } from "./socket-headers";
 import { SessionViewerSocketHub } from "./viewer-socket-hub";
@@ -19,6 +20,12 @@ export class Session extends DurableObject {
   constructor(ctx: DurableObjectState, env: ApiBindings) {
     super(ctx, env);
 
+    // R-P2-48 (extended per task reviewer MAJOR-1): the runtime hands DOs the raw worker
+    // env; overlay it once here so every constructor-scope consumer — the viewer hub's
+    // #env.DB socket legs and its alarm path — sees the sidecar bindings. This must not
+    // shadow or mutate the base-class this.env.
+    const overlaidEnv = withSelfHostAdaptersForDurableObject(ctx, env);
+
     this.#publicEventSockets = new SessionPublicEventSocketHub({
       ctx,
       getSessionId: () => this.#sessionId,
@@ -26,7 +33,7 @@ export class Session extends DurableObject {
     });
     this.#viewerSockets = new SessionViewerSocketHub({
       ctx,
-      env,
+      env: overlaidEnv,
       rememberSessionId: (sessionId) => {
         this.#sessionId = sessionId;
       },
