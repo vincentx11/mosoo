@@ -5,7 +5,10 @@ import {
   authSessionsTable,
   authVerificationsTable,
 } from "@mosoo/db";
-import { isDevelopmentBackdoorLoopbackOrigin } from "@mosoo/development-auth";
+import {
+  isDevelopmentBackdoorEnabled,
+  isDevelopmentBackdoorLoopbackOrigin,
+} from "@mosoo/development-auth";
 import { createPlatformId } from "@mosoo/id";
 import { betterAuth } from "better-auth";
 import type { BetterAuthPlugin } from "better-auth";
@@ -68,8 +71,11 @@ function createAppAuth(bindings: ApiBindings) {
     }),
   ];
 
-  if (isDevelopmentBackdoorLoopbackOrigin(bindings.WEB_ORIGIN)) {
+  const developmentBackdoorForced = bindings.MOSOO_DEV_BACKDOOR === "true";
+
+  if (isDevelopmentBackdoorEnabled(bindings.WEB_ORIGIN, developmentBackdoorForced)) {
     logWarn("auth.development-backdoor.enabled", {
+      forced: developmentBackdoorForced,
       webOrigin: bindings.WEB_ORIGIN,
     });
     authPlugins.unshift(mosooAiDevelopmentBackdoorPlugin());

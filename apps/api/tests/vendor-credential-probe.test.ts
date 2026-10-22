@@ -3,12 +3,14 @@ import { describe, expect, test } from "bun:test";
 import type { PresetModelProtocol } from "@mosoo/contracts/models";
 
 import {
+  isVendorProbeRelaxed,
   readVendorProbeBaseHost,
   toVendorProbeEndpointUrl,
   validateVendorProbeBaseUrl,
   vendorProbeModelListIncludes,
 } from "../src/modules/vendor-credentials/application/vendor-credential-probe";
 import { probeVendorCredential } from "../src/modules/vendor-credentials/application/vendor-credential-test";
+import { enforceApiBaseAllowed } from "../src/modules/vendor-credentials/application/vendor-credential-validation";
 
 describe("vendor credential probe", () => {
   test("builds v1 endpoint URLs from vendor API bases", () => {
@@ -85,6 +87,72 @@ describe("vendor credential probe", () => {
         errorCode: "insecure_api_base",
         ok: false,
       });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("reads the relaxation flag from bindings (default strict)", () => {
+    expect(isVendorProbeRelaxed({})).toBe(false);
+    expect(isVendorProbeRelaxed({ MOSOO_VENDOR_PROBE_RELAXED: "false" })).toBe(false);
+    expect(isVendorProbeRelaxed({ MOSOO_VENDOR_PROBE_RELAXED: "1" })).toBe(false);
+    expect(isVendorProbeRelaxed({ MOSOO_VENDOR_PROBE_RELAXED: "true" })).toBe(true);
+  });
+
+  test("relaxed validation accepts http + private bases but keeps the hard floors", () => {
+    for (const baseUrl of [
+      "http://192.168.0.20:11434/v1",
+      "http://127.0.0.1:11434",
+      "http://localhost:8080/v1",
+      "http://169.254.169.254",
+      "http://api.example.com/v1",
+    ]) {
+      expect(validateVendorProbeBaseUrl(baseUrl, true), baseUrl).toBeNull();
+    }
+
+    // Still refused with the flag on: credential-bearing URLs, bad protocols, garbage.
+    expect(validateVendorProbeBaseUrl("https://user:pass@192.168.0.20/v1", true)).toBe(
+      "blocked_api_base",
+    );
+    expect(validateVendorProbeBaseUrl("file:///etc/passwd", true)).toBe("invalid_api_base");
+    expect(validateVendorProbeBaseUrl("not-a-url", true)).toBe("invalid_api_base");
+  });
+
+  test("relaxed enforcement accepts a LAN base that strict mode refuses", () => {
+    expect(() =>
+      enforceApiBaseAllowed("openai-compatible", "http://192.168.0.20:11434/v1"),
+    ).toThrow();
+    expect(() =>
+      enforceApiBaseAllowed("openai-compatible", "http://192.168.0.20:11434/v1", true),
+    ).not.toThrow();
+  });
+
+  test("relaxed probe fetches a private LAN endpoint; strict never leaves validation", async () => {
+    const originalFetch = globalThis.fetch;
+    const urls: string[] = [];
+    globalThis.fetch = async (url) => {
+      urls.push(new Request(url).url);
+      return Response.json({ data: [{ id: "qwen-turbo" }] });
+    };
+    try {
+      const relaxed = await probeVendorCredential({
+        apiBase: "http://192.168.0.20:11434/v1",
+        apiKey: "sk-lan",
+        modelId: "qwen-turbo",
+        relaxedBaseUrlValidation: true,
+        vendorId: "openai-compatible",
+      });
+      expect(relaxed.ok).toBe(true);
+      expect(urls).toEqual(["http://192.168.0.20:11434/v1/models"]);
+
+      const strict = await probeVendorCredential({
+        apiBase: "http://192.168.0.20:11434/v1",
+        apiKey: "sk-lan",
+        modelId: "qwen-turbo",
+        vendorId: "openai-compatible",
+      });
+      expect(strict).toMatchObject({ errorCode: "blocked_api_base", ok: false });
+      expect(urls).toHaveLength(1);
     } finally {
       globalThis.fetch = originalFetch;
     }

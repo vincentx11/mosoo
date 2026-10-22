@@ -12,6 +12,7 @@ import { useSessionResourceDraft } from "@/features/session-chat/use-session-res
 import { uploadSessionResource } from "@/features/session-files/session-resource-upload";
 import { toProjectId, toSessionId } from "@/routes/typed-id";
 import { useTranslation } from "@/shared/i18n";
+import { generateUUID } from "@/shared/lib/uuid";
 import { Button } from "@/shared/ui/button";
 
 import { isTruthy } from "../../../shared/lib/truthiness";
@@ -104,7 +105,7 @@ export function AgentSessionPanel({
 
     const uploaded = await Promise.all(
       files.map(async (file): Promise<boolean> => {
-        const pendingId = crypto.randomUUID();
+        const pendingId = generateUUID();
         updatePendingFiles(sessionId, (current) => [
           { id: pendingId, name: file.name, status: "uploading" },
           ...current,

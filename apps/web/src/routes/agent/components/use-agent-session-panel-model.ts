@@ -14,6 +14,7 @@ import { deleteAgentSession } from "@/domains/session/api/mutations";
 import { createSessionResourceMentionMessagePayload } from "@/features/session-chat/session-resource-mentions";
 import { toAgentId, toProjectId, toSessionId } from "@/routes/typed-id";
 import { useTranslation } from "@/shared/i18n";
+import { generateUUID } from "@/shared/lib/uuid";
 
 import type {
   AgentSessionPanelModel,
@@ -305,7 +306,7 @@ export function useAgentSessionPanelModel(
       return false;
     }
 
-    const clientRequestId = crypto.randomUUID();
+    const clientRequestId = generateUUID();
     setSending(true);
     clearComposerError();
     setPendingSend({

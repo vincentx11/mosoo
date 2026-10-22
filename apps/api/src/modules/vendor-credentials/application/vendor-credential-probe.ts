@@ -219,7 +219,7 @@ function isBlockedProbeHostname(hostname: string): boolean {
   return isBlockedIpv4(ipv4);
 }
 
-export function validateVendorProbeBaseUrl(baseUrl: string): string | null {
+export function validateVendorProbeBaseUrl(baseUrl: string, relaxed = false): string | null {
   let parsed: URL;
 
   try {
@@ -232,11 +232,21 @@ export function validateVendorProbeBaseUrl(baseUrl: string): string | null {
     return "invalid_api_base";
   }
 
-  if (
-    parsed.username.length > 0 ||
-    parsed.password.length > 0 ||
-    isBlockedProbeHostname(parsed.hostname)
-  ) {
+  if (parsed.username.length > 0 || parsed.password.length > 0) {
+    return "blocked_api_base";
+  }
+
+  if (relaxed) {
+    // MOSOO_VENDOR_PROBE_RELAXED=true: the operator vouched for the network.
+    // http:// and local/private/metadata hosts are allowed through so LAN
+    // model servers (Ollama/vLLM/one-api on 192.168.x.x…) can be probed.
+    // The API server will fetch whatever base URL is configured — SSRF is
+    // the operator's accepted trade-off on a trusted self-host network.
+    // Credential-bearing URLs and non-HTTP protocols stay rejected.
+    return null;
+  }
+
+  if (isBlockedProbeHostname(parsed.hostname)) {
     return "blocked_api_base";
   }
 
@@ -245,6 +255,13 @@ export function validateVendorProbeBaseUrl(baseUrl: string): string | null {
   }
 
   return null;
+}
+
+// Reads the optional workerd binding rendered from the docker bundle's
+// `.env` (docker/entrypoint.sh -> config.vendorProbeRelaxed -> workerVars).
+// Default is always strict; Cloudflare deploys never set it.
+export function isVendorProbeRelaxed(bindings: { MOSOO_VENDOR_PROBE_RELAXED?: string }): boolean {
+  return bindings.MOSOO_VENDOR_PROBE_RELAXED === "true";
 }
 
 export function vendorProbeModelListIncludes(payload: unknown, modelId: string): boolean {

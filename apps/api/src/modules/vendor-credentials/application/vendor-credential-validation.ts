@@ -55,8 +55,8 @@ function formatUnsafeApiBaseMessage(reason: string): string {
   }
 }
 
-function enforceSafeApiBase(apiBase: string): void {
-  const unsafeReason = validateVendorProbeBaseUrl(apiBase);
+function enforceSafeApiBase(apiBase: string, relaxed = false): void {
+  const unsafeReason = validateVendorProbeBaseUrl(apiBase, relaxed);
 
   if (unsafeReason !== null) {
     throw new Error(formatUnsafeApiBaseMessage(unsafeReason));
@@ -97,7 +97,14 @@ function enforcePresetProviderApiBase(vendorId: string, apiBase: string): void {
   }
 }
 
-export function enforceApiBaseAllowed(vendorId: string, apiBase: string | null): void {
+// `relaxed` comes from MOSOO_VENDOR_PROBE_RELAXED (see validateVendorProbeBaseUrl):
+// it lets http:// + private/LAN bases through so self-host operators can point
+// credentials at on-network model servers. Callers read it from bindings.
+export function enforceApiBaseAllowed(
+  vendorId: string,
+  apiBase: string | null,
+  relaxed = false,
+): void {
   const vendor = getVendor(vendorId);
 
   if (vendor === null) {
@@ -109,7 +116,7 @@ export function enforceApiBaseAllowed(vendorId: string, apiBase: string | null):
   }
 
   if (isTruthy(apiBase)) {
-    enforceSafeApiBase(apiBase);
+    enforceSafeApiBase(apiBase, relaxed);
     enforcePresetProviderApiBase(vendorId, apiBase);
   }
 }

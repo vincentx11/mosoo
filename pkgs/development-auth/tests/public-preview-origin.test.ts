@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   canUseMosooAiDevelopmentBackdoor,
+  isDevelopmentBackdoorEnabled,
   isDevelopmentBackdoorLoopbackOrigin,
 } from "../src/mosoo-ai-development-backdoor.policy";
 
@@ -24,4 +25,17 @@ describe("Mosoo development auth loopback policy", () => {
       expect(canUseMosooAiDevelopmentBackdoor("rock@example.com", origin)).toBe(false);
     },
   );
+
+  test("given a remote origin, the env-force flag admits development login", () => {
+    expect(isDevelopmentBackdoorEnabled("https://cloud.mosoo.ai", true)).toBe(true);
+  });
+
+  test("given a remote origin and no force, development login stays closed", () => {
+    expect(isDevelopmentBackdoorEnabled("https://cloud.mosoo.ai", false)).toBe(false);
+    expect(isDevelopmentBackdoorEnabled("https://cloud.mosoo.ai")).toBe(false);
+  });
+
+  test("given a loopback origin, enablement holds without forcing", () => {
+    expect(isDevelopmentBackdoorEnabled("http://localhost:5173")).toBe(true);
+  });
 });

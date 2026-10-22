@@ -18,6 +18,7 @@ import { currentTimestampMs } from "../../../time";
 import type { AuthenticatedViewer } from "../../auth/application/viewer-auth.service";
 import { ensureProjectOwnership } from "../../projects/application/project.service";
 import { deleteSecret, readSecret, storeSecret } from "../../vault/application/vault-secret-store";
+import { isVendorProbeRelaxed } from "./vendor-credential-probe";
 import {
   enforceApiBaseAllowed,
   enforceCredentialModelShape,
@@ -63,7 +64,7 @@ export async function createVendorCredential(
   if (getVendor(input.vendorId) === null) {
     throw new Error(`Unknown vendor: ${input.vendorId}.`);
   }
-  enforceApiBaseAllowed(input.vendorId, apiBase);
+  enforceApiBaseAllowed(input.vendorId, apiBase, isVendorProbeRelaxed(bindings));
   enforceCredentialModelShape(input.vendorId, apiBase, models);
 
   if (!apiKey) {
@@ -137,7 +138,7 @@ export async function updateVendorCredential(
     input.models !== undefined
       ? normalizeCredentialModels(input.models)
       : parseCredentialModels(row.modelsJson);
-  enforceApiBaseAllowed(row.vendorId, apiBase);
+  enforceApiBaseAllowed(row.vendorId, apiBase, isVendorProbeRelaxed(bindings));
   enforceCredentialModelShape(row.vendorId, apiBase, models);
   const nextSecretId =
     input.apiKey?.trim() !== null &&

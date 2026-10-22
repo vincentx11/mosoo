@@ -132,9 +132,14 @@ export function useLoginFlow(): LoginFlow {
       const { shouldUseMosooAiDevelopmentBackdoor, signInWithMosooAiDevelopmentBackdoor } =
         await import("../../domains/auth/mosoo-ai-development-backdoor");
       if (shouldUseMosooAiDevelopmentBackdoor(normalizedEmail)) {
-        await signInWithMosooAiDevelopmentBackdoor(normalizedEmail);
-        await finishSuccessfulLogin();
-        return;
+        try {
+          await signInWithMosooAiDevelopmentBackdoor(normalizedEmail);
+          await finishSuccessfulLogin();
+          return;
+        } catch {
+          // Backdoor not mounted server-side (loopback off, no force flag) —
+          // fall through to the normal OTP flow.
+        }
       }
 
       const { authClient } = await import("../../domains/auth/api/auth-client");

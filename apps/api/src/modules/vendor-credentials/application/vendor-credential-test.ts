@@ -19,6 +19,7 @@ import type { ProviderFetchProxyConfig } from "./provider-fetch-proxy";
 import { resolveProviderFetchProxy } from "./provider-fetch-proxy";
 import {
   fetchVendorProbe,
+  isVendorProbeRelaxed,
   readVendorProbeBaseHost,
   readVendorProbeErrorCode,
   toVendorProbeAuthHeaders,
@@ -34,6 +35,10 @@ export interface VendorCredentialProbeInput {
   fetchProxy?: ProviderFetchProxyConfig | null;
   modelId?: string | null;
   modelProtocol?: PresetModelProtocol | null;
+  // MOSOO_VENDOR_PROBE_RELAXED: skip the private-host + https rejections in
+  // validateVendorProbeBaseUrl (LAN model servers). Set by testVendorCredential
+  // from bindings; standalone probe callers default to strict.
+  relaxedBaseUrlValidation?: boolean;
   timeoutMs?: number;
   vendorId: string;
   verifyModelProtocol?: boolean;
@@ -210,6 +215,7 @@ export async function testVendorCredential(
     ...input,
     fetchProxy: resolveProviderFetchProxy(bindings),
     modelProtocol: normalizeCredentialModelProtocol(input.vendorId, input.modelProtocol),
+    relaxedBaseUrlValidation: isVendorProbeRelaxed(bindings),
     verifyModelProtocol: Boolean(input.modelId?.trim()),
   });
   if (result.ok) {
@@ -272,7 +278,10 @@ export async function probeVendorCredential(
     });
   }
 
-  const baseUrlErrorCode = validateVendorProbeBaseUrl(baseUrl);
+  const baseUrlErrorCode = validateVendorProbeBaseUrl(
+    baseUrl,
+    input.relaxedBaseUrlValidation === true,
+  );
 
   if (baseUrlErrorCode !== null) {
     return finishCredentialTest({

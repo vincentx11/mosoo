@@ -37,4 +37,48 @@ describe("development login admission", () => {
       id: result.user.id,
     });
   });
+
+  test("given a remote WEB_ORIGIN and MOSOO_DEV_BACKDOOR=true, when an employee signs in, then the forced backdoor issues a session", async () => {
+    const origin = "http://10.0.0.53:8080";
+    const fixture = await createApiTestFixture();
+    const response = await getBetterAuth({
+      ...fixture.bindings,
+      MOSOO_DEV_BACKDOOR: "true",
+      WEB_ORIGIN: origin,
+    }).handler(
+      new Request(`${origin}/api/auth/development-backdoor/mosoo-ai-login`, {
+        body: JSON.stringify({ email: "poc.dev@mosoo.ai" }),
+        headers: { "content-type": "application/json", origin },
+        method: "POST",
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("set-cookie")).not.toBeNull();
+    expect(
+      await fixture.database
+        .prepare("SELECT id FROM account WHERE email = ?")
+        .bind("poc.dev@mosoo.ai")
+        .first(),
+    ).not.toBeNull();
+  });
+
+  test("given a remote WEB_ORIGIN and MOSOO_DEV_BACKDOOR=false, the backdoor stays unmounted", async () => {
+    const origin = "http://10.0.0.53:8080";
+    const fixture = await createApiTestFixture();
+    const response = await getBetterAuth({
+      ...fixture.bindings,
+      MOSOO_DEV_BACKDOOR: "false",
+      WEB_ORIGIN: origin,
+    }).handler(
+      new Request(`${origin}/api/auth/development-backdoor/mosoo-ai-login`, {
+        body: JSON.stringify({ email: "poc.dev@mosoo.ai" }),
+        headers: { "content-type": "application/json", origin },
+        method: "POST",
+      }),
+    );
+
+    expect(response.status).toBe(404);
+    expect(response.headers.get("set-cookie")).toBeNull();
+  });
 });

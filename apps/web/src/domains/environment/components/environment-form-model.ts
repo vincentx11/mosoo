@@ -14,6 +14,7 @@ import type {
 import type { EnvironmentId, ProjectId } from "@mosoo/id";
 
 import { toProjectId } from "@/routes/typed-id";
+import { generateUUID } from "@/shared/lib/uuid";
 
 type EnvironmentLike = EnvironmentSummary | EnvironmentDetail;
 
@@ -62,7 +63,7 @@ function unsupportedPackageManagerMessage(
 }
 
 export function createDraftId(): string {
-  return crypto.randomUUID();
+  return generateUUID();
 }
 
 export function createPackageRow(

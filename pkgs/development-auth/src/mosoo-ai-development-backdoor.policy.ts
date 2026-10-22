@@ -29,6 +29,15 @@ export function isDevelopmentBackdoorLoopbackOrigin(origin: string): boolean {
   return hostname === null ? false : DEVELOPMENT_BACKDOOR_LOOPBACK_HOSTS.has(hostname);
 }
 
+// The policy package is runtime-neutral (shared by browser + workerd), so it
+// cannot read an env binding itself: callers pass the operator's explicit
+// override. In the self-host stack that is `MOSOO_DEV_BACKDOOR=true` (rendered
+// from the docker bundle's `.env` into the workerd vars). Development/PoC only
+// — forcing it on a reachable origin lets anyone sign in as @mosoo.ai.
+export function isDevelopmentBackdoorEnabled(origin: string, forcedFromEnv = false): boolean {
+  return forcedFromEnv || isDevelopmentBackdoorLoopbackOrigin(origin);
+}
+
 export function canUseMosooAiDevelopmentBackdoor(email: string, origin: string): boolean {
   return isDevelopmentBackdoorLoopbackOrigin(origin) && isMosooAiDevelopmentBackdoorEmail(email);
 }

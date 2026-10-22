@@ -10,6 +10,7 @@ import {
 } from "@/domains/session/api/mutations";
 import { uploadSessionResource } from "@/features/session-files/session-resource-upload";
 import { toAgentId, toFileId, toProjectId, toSessionId } from "@/routes/typed-id";
+import { generateUUID } from "@/shared/lib/uuid";
 
 import type { NewThreadSubmitInput } from "../compose/new-dialog";
 import { getMutationErrorMessage } from "./format";
@@ -52,7 +53,7 @@ export function useThreadActions({
           events: [
             {
               attachmentIds: uploadedResources.map((resource) => toFileId(resource.id)),
-              clientRequestId: crypto.randomUUID(),
+              clientRequestId: generateUUID(),
               text: input.body,
               type: "user_message",
             },
@@ -114,7 +115,7 @@ export function useThreadActions({
         events: [
           {
             attachmentIds: [],
-            clientRequestId: crypto.randomUUID(),
+            clientRequestId: generateUUID(),
             text: input.body,
             type: "user_message",
           },

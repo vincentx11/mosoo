@@ -1,9 +1,13 @@
-import { canUseMosooAiDevelopmentBackdoor } from "@mosoo/development-auth";
+import { isMosooAiDevelopmentBackdoorEmail } from "@mosoo/development-auth";
 
 import { requestJson } from "@/platform/http/file-request";
 
+// The server owns the authority: the backdoor endpoint is mounted only on a
+// loopback origin or when MOSOO_DEV_BACKDOOR=true forces it. An @mosoo.ai
+// address is just the trigger to try it — when the endpoint answers 404 the
+// caller falls back to the normal OTP flow.
 export function shouldUseMosooAiDevelopmentBackdoor(email: string): boolean {
-  return canUseMosooAiDevelopmentBackdoor(email, globalThis.window.location.origin);
+  return isMosooAiDevelopmentBackdoorEmail(email);
 }
 
 export async function signInWithMosooAiDevelopmentBackdoor(email: string): Promise<void> {
