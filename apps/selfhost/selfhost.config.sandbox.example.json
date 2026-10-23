@@ -1,0 +1,29 @@
+{
+  "stateDir": "/tmp/ms",
+  "internalToken": "0123456789abcdef0123",
+  "api": { "host": "127.0.0.1", "port": 8787, "publicOrigin": "http://127.0.0.1:8787" },
+  "sidecar": { "host": "127.0.0.1", "port": 8790 },
+  "emailBridge": { "host": "127.0.0.1", "port": 8791 },
+  "objectStorage": {
+    "endpoint": "http://127.0.0.1:9000",
+    "region": "us-east-1",
+    "accessKeyId": "ak",
+    "secretAccessKey": "sk",
+    "buckets": { "file": "mosoo-file", "backup": "mosoo-sandbox-state" }
+  },
+  "queue": { "deliveryEnabled": true },
+  "email": { "provider": "file", "dir": "/tmp/ms/outbox" },
+  "sandbox": {
+    "image": "mosoo-driver:plan2",
+    "docker": { "endpoint": "/var/run/docker.sock" },
+    "transport": "direct",
+    "isolation": "hardened",
+    "controlOrigin": "http://172.30.0.1:8787",
+    "egress": { "mode": "proxy", "proxyOrigin": "http://172.30.0.1:3128" }
+  },
+  "secrets": {
+    "betterAuthSecret": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "runtimeActionTokenSecret": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "vaultRootSecret": "cccccccccccccccccccccccccccccccc"
+  }
+}

@@ -206,7 +206,22 @@ export async function buildExecutionSpec(
     provider: input.profile.provider,
     providerOptions: input.profile.providerOptions,
     session: {
-      additionalDirectories: listAdditionalDirectories(input.profile),
+      // R-P2-47 (live RUN-2, driver exit 1 "Runtime pi does not support additional
+      // directories") + R-P3-ADDDIRS (live opencode chat, driver exit 1 "ACP agent does not
+      // advertise additionalDirectories support"): pi hard-throws on ANY entry (apps/driver
+      // provider-registry.ts:96-98) and the acp-fallback runtime (opencode) hard-throws the
+      // same way whenever its agent does not advertise the capability
+      // (acp-session-setup.ts:82-84) — which upstream's own live contract test pins for the
+      // opencode version we run (apps/driver tests/opencode-acp-contract.test.ts:175-177,
+      // 1.18.25). Both runtimes' ACP layer treats length-0 as "omit the key", so they send
+      // []. Remaining runtimes keep the full list unchanged; the dirs themselves still exist
+      // for every runtime — the mkdir leg ensureProvisioningDirectories
+      // (runtime-driver-files.service.ts) is deliberately untouched, and cwd stays the
+      // session organization path, where uploaded files and artifacts live.
+      additionalDirectories:
+        input.profile.runtimeId === "pi" || input.profile.runtimeId === "acp-fallback"
+          ? []
+          : listAdditionalDirectories(input.profile),
       context: {
         sandboxSessionId: input.profile.session.sandboxSessionId,
         homePath: input.profile.session.homePath,

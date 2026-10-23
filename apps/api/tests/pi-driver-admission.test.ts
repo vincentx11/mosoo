@@ -106,6 +106,56 @@ test("Given a Pi session, When creating its execution, Then preserve checkpointe
   expect(spec.session.nativeCheckpoint).toBeNull();
   expect(spec.session.nativeResumeRef).toBeNull();
   expect(spec.provider).toBe("openai-compatible");
+  // R-P2-47 (live RUN-2): the pinned driver HARD-THROWS "Runtime pi does not support
+  // additional directories" when a pi spec carries ANY entries (apps/driver
+  // src/runtimes/provider-registry.ts:96-98); the ACP contract is omit-when-empty
+  // (acp-session-setup.ts:80-90), so the pi execution spec must send [].
+  expect(spec.session.additionalDirectories).toEqual([]);
+});
+
+// R-P3-ADDDIRS (live opencode chat, driver exit 1 "ACP agent does not advertise
+// additionalDirectories support"): the opencode pinned behind the acp-fallback runtime does
+// NOT advertise sessionCapabilities.additionalDirectories — upstream's own live contract
+// test (apps/driver tests/opencode-acp-contract.test.ts:175-177, opencode 1.18.25) pins the
+// absence, and acp-session-setup.ts:82-84 hard-throws on ANY non-empty list. Same class as
+// the R-P2-47 pi reject, so acp-fallback specs must send [] too.
+test("Given an acp-fallback (opencode) session, When creating its execution, Then additionalDirectories is empty", async () => {
+  const profile = createDriverProfile();
+  const spec = await buildExecutionSpec(
+    { RUNTIME_ACTION_TOKEN_SECRET: "pi-product-test" },
+    {
+      builtInTools: [],
+      driverGeneration: 1,
+      driverInstanceId: API_DRIVER_BOUNDARY_IDS.driverInstance,
+      profile: { ...profile, runtimeId: "acp-fallback" as const },
+      requestUrl: "https://api.example.com/",
+      resolvedMcpServers: [],
+      resolvedSkillCatalog: [],
+      resolvedSkills: [],
+    },
+  );
+  expect(spec.session.additionalDirectories).toEqual([]);
+});
+
+// R-P2-47 + R-P3-ADDDIRS scoping guard: the [] applies to pi and acp-fallback ONLY —
+// openai-runtime (the cheapest proven remaining runtime) keeps the full three-entry list
+// (cache + home + org dirs), which ensureProvisioningDirectories still mkdirs for every
+// runtime.
+test("Given a non-pi session, When creating its execution, Then additionalDirectories keeps the full list", async () => {
+  const spec = await buildExecutionSpec(
+    { RUNTIME_ACTION_TOKEN_SECRET: "pi-product-test" },
+    {
+      builtInTools: [],
+      driverGeneration: 1,
+      driverInstanceId: API_DRIVER_BOUNDARY_IDS.driverInstance,
+      profile: createDriverProfile(),
+      requestUrl: "https://api.example.com/",
+      resolvedMcpServers: [],
+      resolvedSkillCatalog: [],
+      resolvedSkills: [],
+    },
+  );
+  expect(spec.session.additionalDirectories).toHaveLength(3);
 });
 
 test("Given Pi MCP bindings, When building execution, Then issue the usual scoped proxy grants", async () => {

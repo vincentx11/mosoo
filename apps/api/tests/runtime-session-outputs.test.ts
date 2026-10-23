@@ -37,7 +37,10 @@ function encodeBase64(value: string): string {
   return btoa(binary);
 }
 
-function createSandboxHandle(files: ReadonlyMap<string, string>): SandboxHandle {
+function createSandboxHandle(
+  files: ReadonlyMap<string, string>,
+  options: { attachMiss?: boolean } = {},
+): SandboxHandle {
   const unavailable = async () => {
     throw new Error("Unexpected sandbox test method call.");
   };
@@ -78,20 +81,25 @@ function createSandboxHandle(files: ReadonlyMap<string, string>): SandboxHandle 
     };
   };
 
+  const sessionView = {
+    exec: successfulCommand,
+    mkdir: unavailable,
+    readFile,
+    startProcess: unavailable,
+    writeFile: unavailable,
+  };
+
   return {
     configureNetworkConstraints: unavailable,
     createBackup: unavailable,
-    createSession: unavailable,
+    // R-P2-50: with attachMiss the provider mirror is empty (fresh per-request self-host
+    // handle) — the helper's create leg adopts and enables the read. Without it the old flow
+    // read `.exec` off a non-existent session.
+    createSession: options.attachMiss === true ? async () => sessionView : unavailable,
     deleteSession: unavailable,
     destroy: unavailable,
     exec: successfulCommand,
-    getSession: async () => ({
-      exec: successfulCommand,
-      mkdir: unavailable,
-      readFile,
-      startProcess: unavailable,
-      writeFile: unavailable,
-    }),
+    getSession: async () => (options.attachMiss === true ? undefined : sessionView),
     mkdir: unavailable,
     mountBucket: unavailable,
     readFile,
@@ -210,11 +218,14 @@ function createFileChangedEvent(path = "outputs/live.txt") {
 }
 
 async function createBindings(input: {
+  attachMiss?: boolean;
   database: D1Database;
   files?: ReadonlyMap<string, string>;
 }): Promise<{ bindings: ApiBindings; bucket: PublicApiMemoryFileBucket }> {
   const bucket = new PublicApiMemoryFileBucket();
-  const sandbox = createSandboxHandle(input.files ?? new Map());
+  const sandbox = createSandboxHandle(input.files ?? new Map(), {
+    attachMiss: input.attachMiss === true,
+  });
 
   return {
     bindings: {
@@ -470,6 +481,50 @@ describe("runtime session outputs", () => {
         size: 11,
       },
     ]);
+  });
+
+  // R-P2-50: both output-store sites used to type `getSession` as always-defined. With the
+  // widened return they go through attachOrAdoptSandboxSession — an attach miss on a fresh
+  // per-request handle ADOPTS via the create leg and the artifact read still lands.
+  test("file-changed site: attach miss adopts through create and still records the artifact", async () => {
+    const database = await createPublicHttpContractDatabase();
+    await insertOwnerSession(database);
+    await insertActiveSandboxSession(database);
+
+    const { bindings } = await createBindings({
+      database,
+      files: new Map([["/workspace/session/outputs/live.txt", "download me"]]),
+      attachMiss: true,
+    });
+    const link = createRuntimeLink();
+
+    await dispatchRuntimeEvent({ bindings, event: createFileChangedEvent(), link });
+
+    const rows = await database
+      .prepare("SELECT name, size FROM file_record WHERE session_kind = 'artifact'")
+      .all<{ name: string; size: number }>();
+    expect(rows.results).toEqual([{ name: "live.txt", size: 11 }]);
+  });
+
+  test("directory-scan site: attach miss adopts through create and still records outputs", async () => {
+    const database = await createPublicHttpContractDatabase();
+    await insertOwnerSession(database);
+    await insertActiveSandboxSession(database);
+
+    const { bindings, bucket } = await createBindings({
+      database,
+      files: new Map([["/workspace/session/outputs/resume.txt", "Improved resume"]]),
+      attachMiss: true,
+    });
+    const link = createRuntimeLink();
+
+    await dispatchRuntimeEvent({ bindings, event: createCompletedRunEvent(), link });
+
+    const rows = await database
+      .prepare("SELECT name, size FROM file_record WHERE session_kind = 'artifact'")
+      .all<{ name: string; size: number }>();
+    expect(rows.results).toEqual([{ name: "resume.txt", size: 15 }]);
+    expect([...bucket.objects.values()]).toHaveLength(1);
   });
 
   test("skips optional output directory when it has no files", async () => {

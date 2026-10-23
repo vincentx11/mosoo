@@ -60,6 +60,39 @@ export async function prepareSandboxConversationDirectories(input: {
   await input.sandbox.mkdir(getRuntimeSessionOutputDirectory(input.cwd), { recursive: true });
 }
 
+// R-P2-50 — the ONLY sanctioned continuation attach. A provider getSession hit is warm truth;
+// a miss goes through create, which is daemon-attach-truth-by-construction: on self-host the
+// handle ADOPTS a daemon-409 (the session exists) and returns the view here, while the
+// text-predicate catch below is the CF-SDK prewarm-race leg. If even the create says the id is
+// taken yet the provider still cannot attach, FAIL EXPLICITLY (SPEC.md:56): fabricating or
+// returning a stale/undefined view would run process/start without the session context — the
+// PoC probe showed the daemon answers those silently, i.e. wrong-cwd execution.
+export async function attachOrAdoptSandboxSession(input: {
+  readonly sandbox: SandboxHandle;
+  readonly sandboxSessionId: SandboxSessionId;
+  readonly cwd: string;
+}): Promise<ExecutionSessionHandle> {
+  const existing = await input.sandbox.getSession(input.sandboxSessionId);
+  if (existing !== undefined) return existing;
+  try {
+    return await input.sandbox.createSession({
+      cwd: input.cwd,
+      id: input.sandboxSessionId,
+    });
+  } catch (error) {
+    // Prewarm and dispatch can both create the first execution session id (CF SDK surfaces it
+    // as text; the self-host handle never throws on the daemon 409 — it adopts).
+    if (!isSessionAlreadyExistsError(error)) {
+      throw error;
+    }
+  }
+  const attached = await input.sandbox.getSession(input.sandboxSessionId);
+  if (attached === undefined) {
+    throw new Error(`sandbox session ${input.sandboxSessionId} could not be attached`);
+  }
+  return attached;
+}
+
 export async function openSandboxConversationSession(input: {
   readonly sandboxSessionId: SandboxSessionId;
   readonly cwd: string;
@@ -80,5 +113,7 @@ export async function openSandboxConversationSession(input: {
     }
   }
 
-  return input.sandbox.getSession(input.sandboxSessionId);
+  // R-P2-50: both legs converge on attach-or-adopt — the pre-fix tail returned a possibly
+  // undefined getSession() typed as a live session (RUN-5's `undefined.exec` TypeError).
+  return attachOrAdoptSandboxSession(input);
 }

@@ -66,7 +66,13 @@ export interface SandboxHandle extends ExecutionSessionHandle {
     sessionId: string,
   ): Promise<{ sessionId: string; success: boolean; timestamp: string }>;
   destroy(): Promise<void>;
-  getSession(sessionId: string): Promise<ExecutionSessionHandle>;
+  // R-P2-50 (load-bearing widening): undefined = provider ATTACH MISS. The self-host handle's
+  // mirror is per-request and cannot prove daemon-side existence (no session GET route, contract
+  // §2.3); the previous non-undefined return silently fed continuations a fake session.
+  // Callers must go through attachOrAdoptSandboxSession (sandbox-conversation-session-platform)
+  // or fail explicitly — never fabricate a view from a miss (SPEC.md:53/§56; the daemon runs
+  // process/start for unknown sessionIds WITHOUT session context, i.e. wrong-cwd execution).
+  getSession(sessionId: string): Promise<ExecutionSessionHandle | undefined>;
   mountBucket(
     bucket: string,
     mountPath: string,

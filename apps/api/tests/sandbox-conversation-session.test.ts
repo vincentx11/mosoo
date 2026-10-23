@@ -3,6 +3,7 @@ import { describe, expect, mock, test } from "bun:test";
 import type { AgentKind } from "@mosoo/contracts/agent";
 import type { SandboxSessionStatus } from "@mosoo/contracts/sandbox";
 import { isPlatformId } from "@mosoo/id";
+import type { SandboxSessionId } from "@mosoo/id";
 
 import { createRuntimeTimingRecorder } from "../src/modules/runtime/application/session-runs/session-runtime-timing";
 import { encodeSandboxBackupIdForStorage } from "../src/modules/runtime/infrastructure/sandbox-backup-id";
@@ -27,6 +28,11 @@ const {
   ensureSandboxConversationSession,
 } =
   await import("../src/modules/runtime/infrastructure/sandbox-session/sandbox-conversation-session.service");
+
+// R-P2-50: the attach-or-adopt helper lives in the platform module; imported alongside the
+// service so the @cloudflare/sandbox mock above is installed first (same idiom).
+const { attachOrAdoptSandboxSession, openSandboxConversationSession } =
+  await import("../src/modules/runtime/infrastructure/sandbox-session/sandbox-conversation-session-platform");
 
 const ORIGIN = {
   callerUserId: "01J00000000000000000000001",
@@ -269,7 +275,14 @@ function createExecutionSession(options: {
 
 function createSandbox(
   options: {
+    // R-P2-50: "miss" simulates the per-request self-host handle whose mirror lost a live
+    // daemon session — getSession answers undefined; "hit" (default) keeps the warm behavior.
+    attach?: "hit" | "miss";
+    // R-P2-50: call recorder for the promotion/attach pins ("getSession", "mkdir",
+    // "restoreBackup", `createSession:<id>`).
+    calls?: string[];
     cwdHasContent?: boolean;
+    createSessionThrows?: Error;
     deleteSessionError?: Error;
     onOpen?: () => Promise<void>;
     onDelete?: () => Promise<void>;
@@ -282,6 +295,7 @@ function createSandbox(
     cwdHasContent: options.cwdHasContent ?? true,
     ...(options.onWriteFile ? { onWriteFile: options.onWriteFile } : {}),
   });
+  const record = (call: string) => options.calls?.push(call);
 
   return {
     ...executionSession,
@@ -289,7 +303,11 @@ function createSandbox(
     async createBackup() {
       return { dir: "/backup", id: "backup-1" };
     },
-    async createSession() {
+    async createSession(createOptions) {
+      record(`createSession:${createOptions?.id ?? ""}`);
+      if (options.createSessionThrows) {
+        throw options.createSessionThrows;
+      }
       await options.onOpen?.();
       return executionSession;
     },
@@ -302,12 +320,21 @@ function createSandbox(
       return { sessionId, success: true, timestamp: new Date(0).toISOString() };
     },
     async destroy() {},
-    async getSession() {
+    async getSession(sessionId) {
+      record(`getSession:${sessionId}`);
+      if (options.attach === "miss") {
+        return undefined;
+      }
       await options.onOpen?.();
       return executionSession;
     },
     async mountBucket() {},
+    async mkdir(path) {
+      record(`mkdir:${path}`);
+      await executionSession.mkdir(path);
+    },
     async restoreBackup(backup) {
+      record("restoreBackup");
       if (options.restoreError) {
         throw options.restoreError;
       }
@@ -661,5 +688,194 @@ describe("closeIdleConversationSession", () => {
     const deadline = await readInactiveDeadline(database);
     expect(deadline).toBeGreaterThanOrEqual(startedAt + 5 * 60_000);
     expect(deadline).toBeLessThanOrEqual(Date.now() + 5 * 60_000);
+  });
+});
+
+// R-P2-50 — the RUN-5 defect class: the self-host handle's mirror is per-request, so the
+// active-attach branch used to type an undefined getSession() as a live session and die later
+// at `.exec` (or, worse on the daemon, run WITHOUT the session context — the PoC probe showed
+// process/start silently succeeds for unknown ids). attachOrAdoptSandboxSession is the single
+// attach-or-adopt surface; a hard miss FAILS explicitly (SPEC.md:56).
+const SANDBOX_SESSION_ID = "01J00000000000000000000001" as SandboxSessionId;
+const CONVERSATION_CWD = "/workspace/se/session-1";
+
+describe("attachOrAdoptSandboxSession (R-P2-50)", () => {
+  test("mirror hit ⇒ returns the view without any create", async () => {
+    const calls: string[] = [];
+    const sandbox = createSandbox({ calls });
+
+    const session = await attachOrAdoptSandboxSession({
+      sandbox,
+      sandboxSessionId: SANDBOX_SESSION_ID,
+      cwd: CONVERSATION_CWD,
+    });
+
+    expect(session).toBeDefined();
+    expect(calls).toContain(`getSession:${SANDBOX_SESSION_ID}`);
+    expect(calls.filter((c) => c.startsWith("createSession:"))).toEqual([]);
+  });
+
+  test("mirror miss + create succeeds ⇒ returns the freshly created session view", async () => {
+    const calls: string[] = [];
+    const sandbox = createSandbox({ attach: "miss", calls });
+
+    const session = await attachOrAdoptSandboxSession({
+      sandbox,
+      sandboxSessionId: SANDBOX_SESSION_ID,
+      cwd: CONVERSATION_CWD,
+    });
+
+    expect(session).toBeDefined();
+    expect(calls).toContain(`createSession:${SANDBOX_SESSION_ID}`);
+  });
+
+  test("mirror miss + create throws already-exists + getSession STILL undefined ⇒ explicit throw", async () => {
+    const sandbox = createSandbox({
+      attach: "miss",
+      createSessionThrows: new Error(`Session '${SANDBOX_SESSION_ID}' already exists`),
+    });
+
+    await expect(
+      attachOrAdoptSandboxSession({
+        sandbox,
+        sandboxSessionId: SANDBOX_SESSION_ID,
+        cwd: CONVERSATION_CWD,
+      }),
+    ).rejects.toThrow(`sandbox session ${SANDBOX_SESSION_ID} could not be attached`);
+  });
+
+  test("create failure that is NOT already-exists propagates unchanged (non-409 honesty)", async () => {
+    const boom = new Error("daemon POST /api/session/create failed with status 500");
+    const sandbox = createSandbox({ attach: "miss", createSessionThrows: boom });
+
+    await expect(
+      attachOrAdoptSandboxSession({
+        sandbox,
+        sandboxSessionId: SANDBOX_SESSION_ID,
+        cwd: CONVERSATION_CWD,
+      }),
+    ).rejects.toBe(boom);
+  });
+});
+
+describe("openSandboxConversationSession attach legs (R-P2-50)", () => {
+  test("shouldCreate false ⇒ attach only; a hard miss FAILS instead of returning undefined", async () => {
+    const calls: string[] = [];
+    // Hard miss = attach miss AND a create that reports the id already taken AND a STILL-empty
+    // provider view afterwards (adopting create would legitimately succeed, so the create leg
+    // must throw the CF already-exists text to reach the fail-explicitly tail).
+    await expect(
+      openSandboxConversationSession({
+        sandbox: createSandbox({
+          attach: "miss",
+          createSessionThrows: new Error(`Session '${SANDBOX_SESSION_ID}' already exists`),
+        }),
+        sandboxSessionId: SANDBOX_SESSION_ID,
+        cwd: CONVERSATION_CWD,
+        shouldCreate: false,
+      }),
+    ).rejects.toThrow("could not be attached");
+
+    const warm = createSandbox({ calls });
+    const session = await openSandboxConversationSession({
+      sandbox: warm,
+      sandboxSessionId: SANDBOX_SESSION_ID,
+      cwd: CONVERSATION_CWD,
+      shouldCreate: false,
+    });
+    expect(session).toBeDefined();
+    expect(calls.filter((c) => c.startsWith("createSession:"))).toEqual([]);
+  });
+
+  test("shouldCreate true ⇒ create-first; the CF already-exists leg falls back to attach", async () => {
+    const calls: string[] = [];
+    const session = await openSandboxConversationSession({
+      sandbox: createSandbox({ calls }),
+      sandboxSessionId: SANDBOX_SESSION_ID,
+      cwd: CONVERSATION_CWD,
+      shouldCreate: true,
+    });
+    expect(session).toBeDefined();
+    expect(calls).toContain(`createSession:${SANDBOX_SESSION_ID}`);
+
+    const raced = createSandbox({
+      calls,
+      createSessionThrows: new Error(`Session '${SANDBOX_SESSION_ID}' already exists`),
+    });
+    const adopted = await openSandboxConversationSession({
+      sandbox: raced,
+      sandboxSessionId: SANDBOX_SESSION_ID,
+      cwd: CONVERSATION_CWD,
+      shouldCreate: true,
+    });
+    expect(adopted).toBeDefined();
+  });
+});
+
+// The RUN-5 reproduction: an ACTIVE row + a provider attach miss must become restore+dirs+create
+// on the RECORDED id — not a TypeError at exec time, and not a freshly minted id.
+describe("ensureSandboxConversationSession active attach-miss promotion (R-P2-50)", () => {
+  test("active row + attach miss ⇒ dirs, restore from checkpoint, create with the RECORDED id", async () => {
+    const database = createConversationSessionDatabase();
+    await insertConversationSession(database, { status: "active" });
+    await insertConversationBackup(database);
+    const calls: string[] = [];
+    const sandbox = createSandbox({ attach: "miss", cwdHasContent: false, calls });
+
+    const result = await ensureSandboxConversationSession(
+      createBindings(database),
+      createInput(sandbox),
+    );
+
+    expect(result.sandboxSessionId).toBe(SANDBOX_SESSION_ID); // no new id minted
+    // restoreBackup's parent mkdir (the first restore leg) precedes prepareDirectories.
+    expect(calls.filter((c) => c.startsWith("mkdir:"))).toEqual([
+      "mkdir:/workspace/se",
+      `mkdir:${CONVERSATION_CWD}`,
+      `mkdir:${CONVERSATION_CWD}/outputs`,
+    ]);
+    expect(calls).toContain("restoreBackup");
+    expect(calls).toContain(`createSession:${SANDBOX_SESSION_ID}`);
+  });
+
+  test("active row + attach hit ⇒ unchanged warm path: no dirs, no restore, no create", async () => {
+    const database = createConversationSessionDatabase();
+    await insertConversationSession(database, { status: "active" });
+    const calls: string[] = [];
+    const sandbox = createSandbox({ calls });
+
+    const result = await ensureSandboxConversationSession(
+      createBindings(database),
+      createInput(sandbox),
+    );
+
+    expect(result.sandboxSessionId).toBe(SANDBOX_SESSION_ID);
+    expect(calls.filter((c) => c.startsWith("mkdir:"))).toEqual([]);
+    expect(calls).not.toContain("restoreBackup");
+    expect(calls.filter((c) => c.startsWith("createSession:"))).toEqual([]);
+  });
+
+  test("attach miss + cwd already has content ⇒ restore short-circuits, create still runs", async () => {
+    const database = createConversationSessionDatabase();
+    await insertConversationSession(database, { status: "active" });
+    await insertConversationBackup(database);
+    const calls: string[] = [];
+    const sandbox = createSandbox({ attach: "miss", cwdHasContent: true, calls });
+
+    await ensureSandboxConversationSession(createBindings(database), createInput(sandbox));
+
+    expect(calls).not.toContain("restoreBackup");
+    expect(calls).toContain(`createSession:${SANDBOX_SESSION_ID}`);
+  });
+
+  test("attach miss + no committed checkpoint ⇒ fails explicitly (SPEC.md:56, no empty workspace)", async () => {
+    const database = createConversationSessionDatabase();
+    await insertConversationSession(database, { status: "active" });
+    await setWorkspaceCheckpointRequired(database, true);
+    const sandbox = createSandbox({ attach: "miss", cwdHasContent: false });
+
+    await expect(
+      ensureSandboxConversationSession(createBindings(database), createInput(sandbox)),
+    ).rejects.toThrow("has no committed workspace checkpoint");
   });
 });

@@ -148,6 +148,26 @@ export async function ensureSandboxConversationSession(
     ));
   const sandboxSessionId = continuation.sandboxSessionId ?? sessionRecord.sandboxSessionId;
 
+  // R-P2-50 (RUN-5): the ACTIVE attach branch trusts a DB row the provider cannot honor —
+  // self-host handles are per-request and their session mirror starts empty, so
+  // openSandboxConversationSession used to hand back an undefined session typed non-undefined
+  // and provisioning died at `.exec`. Probe the provider BEFORE the restore/dirs blocks below:
+  // a miss PROMOTES the plan to cold-equivalent on the RECORDED id (no new id minted), so the
+  // checkpoint restore and directory prep run on the promoted plan. A warm miss short-circuits
+  // inside restoreSandboxSessionCwdIfMissing via its dir-has-content check; a cold miss without
+  // a committed checkpoint fails explicitly (SPEC.md:56). Correctness never depends on the
+  // handle instance surviving between this probe and the attach inside
+  // openSandboxConversationSession — the attach re-probes by itself.
+  if (existingSession !== null && continuation.shouldCreateCloudflareSession === false) {
+    const attached = await input.sandbox.getSession(sandboxSessionId);
+    if (attached === undefined) {
+      continuation.shouldCreateCloudflareSession = true;
+      continuation.shouldRestoreCwd = true;
+      continuation.requireCwdCheckpoint = true;
+      continuation.shouldRestoreSessionArtifacts = !existingSession.workspaceCheckpointRequired;
+    }
+  }
+
   if (continuation.shouldRestoreCwd && existingSession) {
     await input.timing.measure("conversation.restoreCwd", () =>
       restoreSandboxSessionCwdIfMissing({
