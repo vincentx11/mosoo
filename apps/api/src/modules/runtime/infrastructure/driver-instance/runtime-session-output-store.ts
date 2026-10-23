@@ -17,6 +17,7 @@ import { getRuntimeConversationSession } from "../runtime-subject-lifecycle/runt
 import { getRuntimeSubjectKeepAliveHandle } from "../runtime-subject-lifecycle/runtime-subject-platform";
 import { readSandboxFileBytes } from "../sandbox-file-bytes";
 import type { ExecutionSessionHandle } from "../sandbox-handles";
+import { attachOrAdoptSandboxSession } from "../sandbox-session/sandbox-conversation-session-platform";
 import type { RuntimeSessionLink } from "./event-types";
 import {
   RUNTIME_SESSION_OUTPUT_DIR_NAME,
@@ -162,7 +163,14 @@ export async function recordRuntimeFileChanges(input: {
   await withDisposedRpcResource(
     await getRuntimeSubjectKeepAliveHandle(input.bindings, sandboxId),
     async (sandbox) => {
-      const sandboxSession = await sandbox.getSession(conversation.sandboxSessionId);
+      // R-P2-50: attach-or-adopt (the old direct getSession typed the miss as a live session;
+      // each site keeps its own error semantics — the throw follows the existing per-file warn
+      // catch / outer try/catch propagation).
+      const sandboxSession = await attachOrAdoptSandboxSession({
+        sandbox,
+        sandboxSessionId: conversation.sandboxSessionId,
+        cwd: conversation.cwd,
+      });
 
       for (const outputFile of outputChanges) {
         try {
@@ -225,7 +233,14 @@ export async function recordRuntimeSessionOutputDirectory(input: {
     await withDisposedRpcResource(
       await getRuntimeSubjectKeepAliveHandle(input.bindings, sandboxId),
       async (sandbox) => {
-        const sandboxSession = await sandbox.getSession(conversation.sandboxSessionId);
+        // R-P2-50: attach-or-adopt (the old direct getSession typed the miss as a live session;
+        // each site keeps its own error semantics — the throw follows the existing per-file warn
+        // catch / outer try/catch propagation).
+        const sandboxSession = await attachOrAdoptSandboxSession({
+          sandbox,
+          sandboxSessionId: conversation.sandboxSessionId,
+          cwd: conversation.cwd,
+        });
         const outputDir = getRuntimeSessionOutputDirectory(conversation.cwd);
         const outputPaths = await listRuntimeSessionOutputFiles(sandboxSession, outputDir);
 

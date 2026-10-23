@@ -74,7 +74,12 @@ export const SessionUsageSummarySchema = type({
   "outputTokens?": "number.safe | null",
   "provider?": "string | null",
   "size?": "number.safe | null",
-  source: '"prompt_response" | "session_update"',
+  // R-P3-USAGESRC (live opencode chat): the acp-fallback runtime commits its run-terminal
+  // usage from the native step database with source "native_step_totals" (apps/driver
+  // src/runtimes/acp/acp-driver-backend.ts #usageEvent, driver #124); rejecting the driver's
+  // own terminal frame failed every acp-fallback usage ack. No consumer branches on source —
+  // it is metadata for the cost ledger.
+  source: '"prompt_response" | "session_update" | "native_step_totals"',
   "thoughtTokens?": "number.safe | null",
   "totalTokens?": "number.safe | null",
   "usageContract?":

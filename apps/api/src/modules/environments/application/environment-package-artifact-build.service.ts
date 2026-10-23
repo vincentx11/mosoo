@@ -94,16 +94,24 @@ export async function buildEnvironmentPackageArtifact(
   const npmRoot = `${dir}/npm`;
   const pipRoot = `${dir}/python`;
   let backupId: string | null = null;
-  const { getSandbox } = await import("@cloudflare/sandbox");
-  const sandbox = getSandbox(
-    requireCloudflareSandboxBinding(bindings),
-    environmentPackageArtifactSandboxId(key),
-    // A running command keeps the builder awake. Without keepAlive, a builder
-    // orphaned before `finally` (consumer wall-clock limit, deploy) sleeps
-    // after inactivity instead of billing until someone notices. `false` also
-    // clears the flag persisted by earlier builds of the same key.
-    { keepAlive: false, normalizeId: true },
-  ) as unknown as SandboxHandle;
+  // Factory-first (spec §1.3 — the only direct getSandbox call site outside the DO seam): the
+  // self-host overlay injects a DockerSandboxHandle factory (Task 11), so the CF SDK stays
+  // behind the else branch and the self-host path never even evaluates the dynamic import.
+  // Everything downstream only uses exec/writeFile/createBackup/put meta — the handle supports
+  // all of it.
+  const handleFactory = bindings.runtimeSubjectHandleFactory;
+  const sandbox =
+    handleFactory !== undefined
+      ? (handleFactory(environmentPackageArtifactSandboxId(key)) as SandboxHandle)
+      : ((await import("@cloudflare/sandbox")).getSandbox(
+          requireCloudflareSandboxBinding(bindings),
+          environmentPackageArtifactSandboxId(key),
+          // A running command keeps the builder awake. Without keepAlive, a builder
+          // orphaned before `finally` (consumer wall-clock limit, deploy) sleeps
+          // after inactivity instead of billing until someone notices. `false` also
+          // clears the flag persisted by earlier builds of the same key.
+          { keepAlive: false, normalizeId: true },
+        ) as unknown as SandboxHandle);
 
   try {
     const reset = await sandbox.exec(

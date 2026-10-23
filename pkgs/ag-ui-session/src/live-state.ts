@@ -113,7 +113,7 @@ export interface SessionUsageSummary {
   outputTokens?: number | null;
   provider?: string | null;
   size?: number | null;
-  source: "prompt_response" | "session_update";
+  source: "prompt_response" | "session_update" | "native_step_totals";
   thoughtTokens?: number | null;
   totalTokens?: number | null;
   usageContract?:

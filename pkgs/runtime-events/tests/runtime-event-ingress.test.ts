@@ -87,6 +87,44 @@ describe("runtime event ingress", () => {
     expect(usage("12345").payload).toEqual({ inputTokens: 12345, source: "session_update" });
   });
 
+  // R-P3-USAGESRC (live opencode chat, usage.updated batch fatal): the opencode ACP runtime
+  // commits its run-terminal usage from the native step database with
+  // source "native_step_totals" (apps/driver src/runtimes/acp/acp-driver-backend.ts #usageEvent,
+  // driver #124). The ingress usage projection is the cost-ledger gate, and rejecting the
+  // driver's own terminal usage frame failed every acp-fallback event-delivery ack, so the
+  // schema must admit it.
+  test("admits the opencode native step-terminal usage frame", () => {
+    const parsed = parseRuntimeEventEnvelope(
+      envelope({
+        kind: "usage.updated",
+        payload: {
+          cachedReadTokens: 0,
+          cachedWriteTokens: 0,
+          costAmount: 0.0041,
+          costCurrency: "USD",
+          inputTokens: 9312,
+          outputTokens: 214,
+          source: "native_step_totals",
+          thoughtTokens: 0,
+          totalTokens: 9526,
+          usageContract: "anthropic_bucketed",
+        },
+      }),
+    );
+    expect(parsed.payload).toEqual({
+      cachedReadTokens: 0,
+      cachedWriteTokens: 0,
+      costAmount: 0.0041,
+      costCurrency: "USD",
+      inputTokens: 9312,
+      outputTokens: 214,
+      source: "native_step_totals",
+      thoughtTokens: 0,
+      totalTokens: 9526,
+      usageContract: "anthropic_bucketed",
+    });
+  });
+
   test("rejects permission requests without a canonical run owner", () => {
     expect(() =>
       parseRuntimeEventEnvelope(
