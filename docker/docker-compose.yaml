@@ -1,0 +1,179 @@
+# mosoo self-host — Linux bring-up
+#
+# Images are a PREREQUISITE: this file never builds. Build them first (see
+# docker/README.md Quickstart):
+#   docker build -f docker/Dockerfile     -t mosoo-server:local .
+#   docker build -f docker/Dockerfile.web -t mosoo-web:local .   (optional)
+# `up -d` then starts MinIO + the self-host launcher against those tags;
+# MOSOO_SERVER_IMAGE / MOSOO_WEB_IMAGE point the stack at different tags.
+# The `web` console is an opt-in profile (`--profile web`) — plain `up -d`
+# runs the API stack only.
+#
+# Image references: see docker/README.md and the controller-verified addendum
+# in the task-17 brief. MinIO defaults to quay.io (Docker Hub delivery is dead
+# as of 2025 — override with MINIO_IMAGE if your mirror differs).
+
+name: mosoo
+
+services:
+  mosoo:
+    # Pre-built by `docker build -f docker/Dockerfile -t mosoo-server:local .`
+    image: "${MOSOO_SERVER_IMAGE:-mosoo-server:local}"
+    container_name: mosoo-server
+    ports:
+      - "${API_BIND:-127.0.0.1}:${API_PORT:-8787}:8787"
+    volumes:
+      # Bind mounts on purpose: state lives on the host disk at predictable
+      # paths for backup/rsync. The daemon creates missing dirs (root-owned);
+      # containers run as root — rootless setups chown these paths first.
+      - "${MOSOO_STATE_DIR:-./state}:/var/lib/mosoo"
+      # R-P3-SOCK: no daemon socket in this container — docker control goes
+      # through mosoo-docker-proxy (allow-listed groups). Direct-sock fallback:
+      # set MOSOO_DOCKER_ENDPOINT=/var/run/docker.sock and re-add the mount (see README).
+      # The entrypoint's docker-CLI legs additionally need DOCKER_HOST=unix:///var/run/docker.sock (scheme:// required) — see the README recipe.
+    environment:
+      MOSOO_PUBLIC_ORIGIN: "${MOSOO_PUBLIC_ORIGIN:-}"
+      MOSOO_TRANSPORT: "${MOSOO_TRANSPORT:-direct}"
+      MOSOO_EGRESS: "${MOSOO_EGRESS:-proxy}"
+      MOSOO_SQUID_IMAGE: "${MOSOO_SQUID_IMAGE:-ubuntu/squid@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029}"
+      MOSOO_EGRESS_EXTRA_PORTS: "${MOSOO_EGRESS_EXTRA_PORTS:-}"
+      MOSOO_SANDBOX_ISOLATION: "${MOSOO_SANDBOX_ISOLATION:-hardened}"
+      MOSOO_SESSION_NETWORK_POOL: "${MOSOO_SESSION_NETWORK_POOL:-}"
+      MOSOO_HOST_GUARD_CIDRS: "${MOSOO_HOST_GUARD_CIDRS:-}"
+      MOSOO_EGRESS_ENFORCE: "${MOSOO_EGRESS_ENFORCE:-false}"
+      MOSOO_PRODUCTION: "${MOSOO_PRODUCTION:-false}"
+      MOSOO_DRIVER_IMAGE: "${MOSOO_DRIVER_IMAGE:-mosoo-driver:compose}"
+      MOSOO_GATEWAY_IP: "${MOSOO_GATEWAY_IP:-}"
+      MINIO_ACCESS_KEY: "${MINIO_ACCESS_KEY:-mosoo}"
+      MINIO_SECRET_KEY: "${MINIO_SECRET_KEY:-mosoosecret}"
+      MOSOO_EMAIL_PROVIDER: "${MOSOO_EMAIL_PROVIDER:-file}"
+      SMTP_HOST: "${SMTP_HOST:-}"
+      SMTP_PORT: "${SMTP_PORT:-587}"
+      SMTP_USE_TLS: "${SMTP_USE_TLS:-false}"
+      SMTP_USERNAME: "${SMTP_USERNAME:-}"
+      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+      MOSOO_DEV_BACKDOOR: "${MOSOO_DEV_BACKDOOR:-false}"
+      MOSOO_VENDOR_PROBE_RELAXED: "${MOSOO_VENDOR_PROBE_RELAXED:-false}"
+      API_PORT: "${API_PORT:-8787}"
+      MINIO_PORT: "${MINIO_PORT:-9000}"
+      MOSOO_DOCKER_ENDPOINT: "${MOSOO_DOCKER_ENDPOINT:-tcp://mosoo-docker-proxy:2375}"
+      DOCKER_HOST: "${MOSOO_DOCKER_ENDPOINT:-tcp://mosoo-docker-proxy:2375}"
+      # Host-absolute path of ${MOSOO_STATE_DIR:-./state} — the daemon resolves the file
+      # binds it receives (squid.conf) against ITS filesystem, not the launcher's. Set it
+      # when running the compose lane (see README "state-dir path domains").
+      MOSOO_HOST_STATE_DIR: "${MOSOO_HOST_STATE_DIR:-}"
+    depends_on:
+      minio:
+        condition: service_healthy
+      mosoo-docker-proxy:
+        condition: service_started
+    stop_grace_period: 30s
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "bun /opt/mosoo/apps/selfhost/bin/healthcheck.ts --config /var/lib/mosoo/deploy/selfhost.config.json; s=$$?; [ $$s -le 1 ]"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      retries: 6
+
+  minio:
+    image: "${MINIO_IMAGE:-quay.io/minio/minio:latest}"
+    container_name: mosoo-minio
+    command: ["server", "/data", "--console-address", ":9001"]
+    ports:
+      - "${MINIO_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_BIND:-127.0.0.1}:9001:9001"
+    volumes:
+      - "${MINIO_DATA_DIR:-./minio-data}:/data"
+    environment:
+      MINIO_ROOT_USER: "${MINIO_ACCESS_KEY:-mosoo}"
+      MINIO_ROOT_PASSWORD: "${MINIO_SECRET_KEY:-mosoosecret}"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 5
+    restart: unless-stopped
+
+  mosoo-docker-proxy:
+    # Allow-listed Docker API proxy (R-P3-SOCK). The ONLY holder of the daemon
+    # socket. Flags mirror exactly the five groups apps/selfhost uses
+    # (containers/exec/images/networks/version — docker-client.ts); BUILD stays
+    # OFF, first-boot driver builds go through the `bootstrap` profile.
+    # Image: tecnativa/docker-socket-proxy (R-P3-PROXYIMG, Plan-3 digest pin).
+    image: "${MOSOO_SOCKET_PROXY_IMAGE:-tecnativa/docker-socket-proxy@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459}"
+    container_name: mosoo-docker-proxy
+    # R-P3-PROXYTMPFS: tecnativa's haproxy entrypoint rewrites /tmp/haproxy.cfg
+    # at start AND writes /run/haproxy.pid; read_only rootfs needs writable
+    # tmpfs at both paths.
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      # R-P3-SOCKPOST: the haproxy build denies EVERY non-GET method globally
+      # unless POST is true (`http-request deny unless METH_GET || env(POST)`)
+      # before any group rule is consulted — without this the launcher's whole
+      # write plane (create/start/rm/exec/pull/network rm) 403s at the proxy.
+      # Found 2026-10-27: PoC subjects stuck in `destroying`, capacity burned.
+      POST: "1"
+      CONTAINERS: "1"
+      EXEC: "1"
+      IMAGES: "1"
+      NETWORKS: "1"
+      VERSION: "1"
+    restart: unless-stopped
+    # No healthcheck: the proxy image ships a static binary without a shell.
+
+  driver-bootstrap:
+    # First-boot only: the server image carries the driver build context
+    # (docker/Dockerfile -> /opt/mosoo-driver-build incl. dist/driver.mjs), so
+    # building never needs a host-side bun. This ONE-SHOT service is the only
+    # place (besides the proxy) that may touch the daemon socket, and only when
+    # you run it explicitly.
+    profiles: ["bootstrap"]
+    image: "${MOSOO_SERVER_IMAGE:-mosoo-server:local}"
+    container_name: mosoo-driver-bootstrap
+    # `$$MOSOO_DRIVER_IMAGE` — compose interpolates a single `$` at parse time,
+    # so with MOSOO_DRIVER_IMAGE unset in the operator shell the command would
+    # render `-t ""` and `docker build` dies rc=125 (invalid reference format,
+    # proven on the Task-43 fresh host). `$$` renders to a literal `$` and the
+    # in-container sh expands it against this service's env below (default
+    # mosoo-driver:compose). Quote style here is irrelevant to interpolation.
+    entrypoint:
+      [
+        "/bin/sh",
+        "-c",
+        'docker build -f /opt/mosoo-driver-build/Containerfile -t "$$MOSOO_DRIVER_IMAGE" /opt/mosoo-driver-build',
+      ]
+    environment:
+      MOSOO_DRIVER_IMAGE: "${MOSOO_DRIVER_IMAGE:-mosoo-driver:compose}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  web:
+    # Pre-built by `docker build -f docker/Dockerfile.web -t mosoo-web:local .`
+    # Opt-in: `docker compose --profile web up -d`. Plain `up -d` never
+    # starts — or needs — the console; the API stack is the contract.
+    image: "${MOSOO_WEB_IMAGE:-mosoo-web:local}"
+    container_name: mosoo-web
+    profiles: ["web"]
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:8080:80"
+    volumes:
+      # Console routing is NOT baked into the image — these mounts are the
+      # source of truth. `conf.d/` replaces nginx's whole /etc/nginx/conf.d,
+      # so the image ships no server blocks of its own: edit
+      # docker/web/conf.d/nginx.conf on the host, then
+      # `docker compose restart web` (no image rebuild). `ssl/` is empty by
+      # default; drop certs there and add a TLS server block when needed.
+      # The image would also fall back to nginx's stock default.conf if
+      # conf.d/ were mounted empty — keep docker/web/conf.d/ in the checkout.
+      - "./web/ssl/:/etc/nginx/ssl/"
+      - "./web/conf.d/:/etc/nginx/conf.d/"
+    depends_on:
+      - mosoo
+    restart: unless-stopped

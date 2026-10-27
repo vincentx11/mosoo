@@ -1,0 +1,8 @@
+# runtime bind-mount data (see README "Where secrets live")
+state/
+minio-data/
+# operator env — never commit real credentials
+.env
+# operator TLS material — only the directory placeholder is tracked
+web/ssl/*
+!web/ssl/README.md

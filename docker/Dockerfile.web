@@ -1,0 +1,69 @@
+# syntax=docker/dockerfile:1.9
+
+# mosoo web console image
+# This service sits behind the opt-in `web` profile in docker-compose.yaml —
+# plain `docker compose up -d` never starts it, and a build failure here MUST
+# NOT block the API path. The web app is a Vite/React SPA that may depend on
+# Cloudflare-only bindings; the API stack is the contract.
+
+# ---- Build stage ----------------------------------------------------------
+FROM oven/bun:1.3.9 AS build
+
+ENV CI=1 \
+    NODE_ENV=production
+
+WORKDIR /src
+
+# vp (Vite+) hard-fails without system trust roots on the slim oven/bun base
+# ("No CA certificates were loaded from the system") — same fix as the API
+# Dockerfile build stage.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+# Copy manifests for workspace install. Same set as the API Dockerfile so
+# the install layer is shareable when both images are built on the same host.
+COPY bun.lock package.json ./
+COPY apps/api/package.json              apps/api/package.json
+COPY apps/web/package.json              apps/web/package.json
+COPY apps/selfhost/package.json         apps/selfhost/package.json
+COPY apps/driver/package.json           apps/driver/package.json
+COPY pkgs/ag-ui-session/package.json    pkgs/ag-ui-session/package.json
+COPY pkgs/agent-package/package.json    pkgs/agent-package/package.json
+COPY pkgs/contracts/package.json        pkgs/contracts/package.json
+COPY pkgs/db/package.json               pkgs/db/package.json
+COPY pkgs/development-auth/package.json pkgs/development-auth/package.json
+COPY pkgs/effects/package.json          pkgs/effects/package.json
+COPY pkgs/id/package.json               pkgs/id/package.json
+COPY pkgs/observability/package.json    pkgs/observability/package.json
+COPY pkgs/runtime-catalog/package.json  pkgs/runtime-catalog/package.json
+COPY pkgs/runtime-events/package.json   pkgs/runtime-events/package.json
+COPY pkgs/session-policy/package.json   pkgs/session-policy/package.json
+COPY pkgs/skill-package/package.json    pkgs/skill-package/package.json
+COPY e2e/package.json                   e2e/package.json
+
+RUN bun install --frozen-lockfile
+
+# Copy the web app + its workspace deps + config.
+COPY config             config
+COPY scripts            scripts
+COPY vite.config.ts     vite.config.ts
+COPY apps/web           apps/web
+COPY pkgs               pkgs
+
+# Build the web SPA (justfile:145 stage-preflight recipe).
+RUN ./node_modules/.bin/vp run --filter @mosoo/web build
+
+# ---- Final stage ----------------------------------------------------------
+# NO nginx server config is baked: docker-compose.yaml bind-mounts
+# docker/web/conf.d/ over /etc/nginx/conf.d/, so routing edits are reloaded
+# with `docker compose restart web` instead of an image rebuild. Run this
+# image standalone (no mount) and you get nginx's stock default.conf — the
+# bundle always mounts the repo copy.
+FROM nginx:1.27-alpine AS final
+
+# Copy the Vite build output from the build stage.
+COPY --from=build /src/apps/web/dist /usr/share/nginx/html
+
+EXPOSE 80

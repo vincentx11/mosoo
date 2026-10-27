@@ -1,0 +1,10 @@
+# Optional overlay: move /var/lib/mosoo into a named volume.
+# Recommended on Docker Desktop hosts (macOS/Windows) where bind mounts go
+# through virtiofs; on native Linux the default ext4 bind mount is fine.
+# NOTE: a compose override REPLACES the service's whole `volumes` list.
+services:
+  mosoo:
+    volumes:
+      - mosoo-state:/var/lib/mosoo
+volumes:
+  mosoo-state:
