@@ -3,6 +3,7 @@
 > 本文是 self-host 模式的补充说明。部署拓扑与镜像清单见 [`deployment-topology.md`](deployment-topology.md)，运维手册见 `docker/README.md`，限制清单见 `docs/selfhost-notes.md`。
 > 恢复操作手册（检查点与归档通道的人工恢复步骤与验证判据）见 [`recovery-manual.md`](recovery-manual.md)。
 > 依据 HEAD `4313ea6d` 的代码走查（file:line 均可复核）；PoC IP 以 `<POC_HOST>` 代替。
+> 提交号说明：本文引用的提交号出自 2026-11-19 提交精简之前的历史；那次只合并提交、未改动任何文件内容，完整旧历史保留在本地备份分支 `backup/pre-consolidation-20261119`。
 
 **进程与组件**（所有链路共用，图中直接使用这些名称）：
 

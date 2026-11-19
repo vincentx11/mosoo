@@ -3,6 +3,7 @@
 > 本文是 self-host 模式的补充说明，与 `docker/README.md`（操作 runbook）、`docs/selfhost-notes.md`（限制清单）配套。
 > 事实来源（本文提交时 HEAD `4313ea6d`）：`docker/docker-compose.yaml`、`docker/Dockerfile`、`docker/Dockerfile.web`、`docker/entrypoint.sh`、`apps/driver/Containerfile`、`apps/selfhost/src/{config.ts,sandbox/*}`、`apps/api/src/platform/selfhost/sandbox/bridge-client.ts`，以及 `docs/selfhost/` 下的设计与验证文档。
 > PoC 实例中的 IP 一律以 `<POC_HOST>` 代替。
+> 提交号说明：本文引用的提交号出自 2026-11-19 提交精简之前的历史；那次只合并提交、未改动任何文件内容，完整旧历史保留在本地备份分支 `backup/pre-consolidation-20261119`。
 
 ## 1. 总览
 

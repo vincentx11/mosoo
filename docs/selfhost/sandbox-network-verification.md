@@ -1,6 +1,6 @@
 # 会话控制网补挂与出站白名单修复 — Linux 验证机实跑记录
 
-> 2026-11-05。对应提交 `0fa9f0ac`（删除补挂）、`ae2ce68d`（白名单加地址条件）。
+> 2026-11-05。对应提交 `0fa9f0ac`（删除补挂）、`ae2ce68d`（白名单加地址条件）——两号出自 2026-11-19 提交精简之前的历史，完整旧历史保留在本地备份分支 `backup/pre-consolidation-20261119`。
 > 主机与版本同 [linux-verification.md](linux-verification.md)（Docker 29.7.0，iptables v1.8.9 legacy）。
 > 脱敏：全文无 token/密钥值；`.env` 只出现键名。
 > 结论：两项修复实跑全绿，会话级出站强制自此真实生效。
