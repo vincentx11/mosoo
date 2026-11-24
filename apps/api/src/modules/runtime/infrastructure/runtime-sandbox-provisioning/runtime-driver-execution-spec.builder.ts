@@ -26,8 +26,8 @@ import {
 import type { DriverInstanceMcpGrantRecord } from "../driver-instance/mcp-grants.repository";
 import { createRuntimeActionToken } from "../runtime-boot-token";
 import type { RuntimeActionTokenBindings } from "../runtime-boot-token";
-import { listAdditionalDirectories } from "./runtime-sandbox-provisioning.paths";
-import { buildVendorProxyEnvVars } from "./runtime-vendor-proxy-env.builder";
+import { buildModelConnection } from "./runtime-model-connection.builder";
+import { listProvisioningDirectories } from "./runtime-sandbox-provisioning.paths";
 
 interface RuntimeActionUrlContext {
   bindings: RuntimeExecutionSpecBindings;
@@ -149,7 +149,6 @@ export async function buildExecutionSpec(
   bindings: RuntimeExecutionSpecBindings,
   input: {
     builtInTools: DriverExecutionSpec["builtInTools"];
-    driverGeneration: number;
     driverInstanceId: DriverInstanceId;
     profile: DriverProfileConfig;
     requestUrl: string;
@@ -167,16 +166,15 @@ export async function buildExecutionSpec(
     driverInstanceId: input.driverInstanceId,
     requestUrl: input.requestUrl,
   };
-  const [mcpServers, skills, vendorProxyEnvVars] = await Promise.all([
+  const [mcpServers, skills, modelConnection] = await Promise.all([
     Promise.all(
       input.resolvedMcpServers.map(async (server) => withRuntimeMcpProxy(actionUrlContext, server)),
     ),
     Promise.all(
       input.resolvedSkills.map(async (skill) => toRuntimeResolvedSkill(actionUrlContext, skill)),
     ),
-    buildVendorProxyEnvVars({
+    buildModelConnection({
       bindings,
-      driverGeneration: input.driverGeneration,
       driverInstanceId: input.driverInstanceId,
       profile: input.profile,
       requestUrl: input.requestUrl,
@@ -195,12 +193,10 @@ export async function buildExecutionSpec(
         node: [],
         python: [],
       },
-      variables: {
-        ...input.profile.envVars,
-        ...vendorProxyEnvVars,
-      },
+      variables: input.profile.envVars,
     },
     model: input.profile.model,
+    modelConnection,
     permissionPolicy: "full_access",
     profilePrompt: appendRuntimeArtifactContextToPrompt(input.profile.prompt),
     provider: input.profile.provider,
@@ -209,19 +205,20 @@ export async function buildExecutionSpec(
       // R-P2-47 (live RUN-2, driver exit 1 "Runtime pi does not support additional
       // directories") + R-P3-ADDDIRS (live opencode chat, driver exit 1 "ACP agent does not
       // advertise additionalDirectories support"): pi hard-throws on ANY entry (apps/driver
-      // provider-registry.ts:96-98) and the acp-fallback runtime (opencode) hard-throws the
-      // same way whenever its agent does not advertise the capability
-      // (acp-session-setup.ts:82-84) — which upstream's own live contract test pins for the
-      // opencode version we run (apps/driver tests/opencode-acp-contract.test.ts:175-177,
-      // 1.18.25). Both runtimes' ACP layer treats length-0 as "omit the key", so they send
-      // []. Remaining runtimes keep the full list unchanged; the dirs themselves still exist
-      // for every runtime — the mkdir leg ensureProvisioningDirectories
-      // (runtime-driver-files.service.ts) is deliberately untouched, and cwd stays the
-      // session organization path, where uploaded files and artifacts live.
+      // provider-registry.ts:96-98, still true at the driver commit main pins) and the
+      // acp-fallback runtime (opencode) hard-throws the same way whenever its agent does not
+      // advertise the capability (acp-session-setup.ts:82-84) — which upstream's own live
+      // contract test pins for the opencode version we run (apps/driver
+      // tests/opencode-acp-contract.test.ts:175-177, 1.18.25). Both runtimes' ACP layer treats
+      // length-0 as "omit the key", so they send []. Remaining runtimes keep the full list
+      // unchanged; host cache and native HOME are provisioned separately by
+      // ensureProvisioningDirectories (runtime-driver-files.service.ts), which is deliberately
+      // untouched, and cwd stays the session organization path, where uploaded files and
+      // artifacts live.
       additionalDirectories:
         input.profile.runtimeId === "pi" || input.profile.runtimeId === "acp-fallback"
           ? []
-          : listAdditionalDirectories(input.profile),
+          : listProvisioningDirectories(input.profile),
       context: {
         sandboxSessionId: input.profile.session.sandboxSessionId,
         homePath: input.profile.session.homePath,

@@ -9,14 +9,16 @@ import { Hono } from "hono";
 
 import { registerDriverRoute } from "../src/adapters/http/routes/driver-route";
 import { getRuntimeDriverLlmProxyPath } from "../src/modules/runtime/domain/runtime-driver-routes";
+import { finalizeDriverInstance } from "../src/modules/runtime/infrastructure/driver-instance/lifecycle";
 import { createRuntimeActionToken } from "../src/modules/runtime/infrastructure/runtime-boot-token";
 import type { RuntimeActionTokenPayload } from "../src/modules/runtime/infrastructure/runtime-boot-token";
-import { buildVendorProxyEnvVars } from "../src/modules/runtime/infrastructure/runtime-sandbox-provisioning/runtime-vendor-proxy-env.builder";
+import { buildModelConnection } from "../src/modules/runtime/infrastructure/runtime-sandbox-provisioning/runtime-model-connection.builder";
 import { storeSecret } from "../src/modules/vault/application/vault-secret-store";
 import { runWithRequestLogContext } from "../src/platform/cloudflare/logger";
 import type { ApiBindings, ApiGatewayEnvironment } from "../src/platform/cloudflare/worker-types";
 import {
   PI_PROXY_FINAL_TEXT,
+  PI_PROXY_THOUGHT_SIGNATURE,
   PI_PROXY_TOOL_PROOF,
   piProxyProtocolResponse,
   runOpenCodeProxyTurn,
@@ -71,7 +73,7 @@ function createDriverRouteTestApp(): Hono<ApiGatewayEnvironment> {
 function captureUpstreamFetch(response?: () => Response): CapturedUpstreamRequest[] {
   const captured: CapturedUpstreamRequest[] = [];
 
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
     captured.push({
       body: request.method === "GET" || request.method === "HEAD" ? null : await request.text(),
@@ -93,7 +95,7 @@ function captureUpstreamFetch(response?: () => Response): CapturedUpstreamReques
         status: 200,
       })
     );
-  }) as typeof fetch;
+  };
 
   return captured;
 }
@@ -104,7 +106,6 @@ async function insertDriverInstance(
   input: {
     bootTokenExpiresAt?: number;
     driverInstanceId?: DriverInstanceId;
-    generation?: number;
     lastHeartbeatAt?: number | null;
     sandboxSessionId?: string;
     updatedAt?: number;
@@ -121,14 +122,13 @@ async function insertDriverInstance(
       bootTokenUsedAt: null,
       closeCode: null,
       closeReason: null,
-      connectionId: null,
+      connectionId: `llm-proxy-${driverInstanceId}`,
       createdAt: nowMs,
       driverPid: null,
       driverStartedAt: null,
       driverVersion: null,
       errorMessage: null,
       expiresAt: nowMs + 60_000,
-      generation: input.generation ?? 0,
       heartbeatCount: 0,
       id: driverInstanceId,
       lastHeartbeatAt: input.lastHeartbeatAt ?? null,
@@ -189,7 +189,6 @@ async function createLlmProxyGrant(
   return createRuntimeActionToken(bindings, {
     action: "llm_proxy",
     projectId: PROJECT_ID,
-    driverGeneration: 0,
     driverInstanceId: DRIVER_INSTANCE_ID,
     expiresAt: Date.now() + 60_000,
     modelId: "claude-sonnet-5",
@@ -212,7 +211,6 @@ function llmProxyRequest(
 
 async function setupFixture(input?: {
   apiBase?: string | null;
-  driverGeneration?: number;
   driverStatus?: "provisioning" | "connecting" | "ready" | "failed" | "absent";
   driverUpdatedAt?: number;
   modelProtocol?: PresetModelProtocol | null;
@@ -223,7 +221,6 @@ async function setupFixture(input?: {
 
   if (input?.driverStatus !== "absent") {
     await insertDriverInstance(database, input?.driverStatus ?? "ready", {
-      generation: input?.driverGeneration,
       updatedAt: input?.driverUpdatedAt,
     });
   }
@@ -302,9 +299,8 @@ describe("driver LLM proxy route", () => {
         fetch: (request) => dispatch(bindings, request),
       });
       try {
-        const env = await buildVendorProxyEnvVars({
+        const connection = await buildModelConnection({
           bindings,
-          driverGeneration: 0,
           driverInstanceId: DRIVER_INSTANCE_ID,
           profile: {
             model: "pi-test",
@@ -321,7 +317,9 @@ describe("driver LLM proxy route", () => {
           },
           requestUrl: `http://127.0.0.1:${proxy.port}/api/sessions`,
         });
-        const events = await (runtimeId === "pi" ? runPiProxyTurn(env) : runOpenCodeProxyTurn(env));
+        const events = await (runtimeId === "pi"
+          ? runPiProxyTurn(connection, { provider: "openai-compatible", model: "pi-test" })
+          : runOpenCodeProxyTurn(connection));
         expect(modelCalls).toBe(2);
         if (runtimeId === "pi") {
           expect(
@@ -365,8 +363,7 @@ describe("driver LLM proxy route", () => {
           ).toBe(true);
         }
         expect(captured[1]?.body).toContain(PI_PROXY_TOOL_PROOF);
-        const grant =
-          env[runtimeId === "pi" ? "MOSOO_PI_PROXY_GRANT" : "OPENAI_COMPATIBLE_API_KEY"];
+        const grant = connection.proxyGrant;
         for (const request of captured) {
           expect(new URL(request.url).pathname).toBe(path);
           expect(request.headers.get(header)).toBe(value);
@@ -380,6 +377,134 @@ describe("driver LLM proxy route", () => {
         }
         if (protocol === "google-gemini")
           expect(new URL(captured[0]?.url ?? "").searchParams.get("alt")).toBe("sse");
+      } finally {
+        await proxy.stop(true);
+      }
+    },
+    35_000,
+  );
+
+  test.each([
+    {
+      vendorId: "deepseek",
+      model: "deepseek-v4-pro",
+      protocol: "openai-chat-completions",
+      provider: "deepseek",
+    },
+    { vendorId: "openai", model: "gpt-5.4", protocol: "openai-responses", provider: "openai" },
+    {
+      vendorId: "anthropic",
+      model: "claude-sonnet-5",
+      protocol: "anthropic-messages",
+      provider: "anthropic",
+    },
+    {
+      vendorId: "opencode",
+      model: "gemini-3.5-flash",
+      protocol: "google-gemini",
+      provider: "opencode",
+    },
+    {
+      vendorId: "gemini",
+      model: "gemini-3.5-flash",
+      protocol: "google-gemini",
+      provider: "google",
+    },
+  ] satisfies {
+    vendorId: string;
+    model: string;
+    protocol: PresetModelProtocol;
+    provider: string;
+  }[])(
+    "preserves native $vendorId model parameters in real $protocol proxy requests",
+    async ({ vendorId, model, protocol, provider }) => {
+      const { bindings } = await setupFixture({ vendorId });
+      let modelCalls = 0;
+      const captured = captureUpstreamFetch(() =>
+        piProxyProtocolResponse(protocol, ++modelCalls === 1),
+      );
+      const proxy = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: (request) => dispatch(bindings, request),
+      });
+      try {
+        const connection = await buildModelConnection({
+          bindings,
+          driverInstanceId: DRIVER_INSTANCE_ID,
+          profile: {
+            model,
+            runtimeId: "pi",
+            vendorCredential: {
+              credentialId: CREDENTIAL_ID,
+              projectId: PROJECT_ID,
+              vendorId,
+              models: [model],
+            },
+          },
+          requestUrl: `http://127.0.0.1:${proxy.port}/api/sessions`,
+        });
+        const events = await runPiProxyTurn(connection, {
+          provider: vendorId,
+          model,
+          thinkingLevel: "high",
+        });
+        expect(modelCalls).toBe(2);
+        const state = events.find((event) => event["id"] === "test-state");
+        expect(state).toMatchObject({ data: { model: { provider, id: model, reasoning: true } } });
+        expect(captured[1]?.body).toContain(PI_PROXY_TOOL_PROOF);
+        const body = JSON.parse(captured[0]?.body ?? "{}");
+        if (protocol === "openai-chat-completions") {
+          expect(body).toMatchObject({
+            model,
+            thinking: { type: "enabled" },
+            reasoning_effort: "high",
+          });
+          expect(body.max_tokens).toBeGreaterThan(0);
+          expect(body.max_completion_tokens).toBeUndefined();
+          expect(body.store).toBeUndefined();
+          expect(body.messages.some((entry: { role: string }) => entry.role === "developer")).toBe(
+            false,
+          );
+          const continuation = JSON.parse(captured[1]?.body ?? "{}");
+          expect(
+            continuation.messages.find((entry: { role: string }) => entry.role === "assistant")
+              .reasoning_content,
+          ).toBe("");
+        } else if (protocol === "openai-responses") {
+          expect(body).toMatchObject({ model, reasoning: { effort: "high" } });
+        } else if (protocol === "anthropic-messages") {
+          expect(body).toMatchObject({
+            model,
+            thinking: { type: "adaptive" },
+            output_config: { effort: "high" },
+          });
+          expect(body.max_tokens).toBeGreaterThan(0);
+        } else {
+          expect(new URL(captured[0]?.url ?? "").pathname).toEndWith(
+            `/models/${model}:streamGenerateContent`,
+          );
+          expect(body).toMatchObject({
+            generationConfig: { thinkingConfig: { thinkingLevel: "HIGH", includeThoughts: true } },
+          });
+          const continuation = JSON.parse(captured[1]?.body ?? "{}");
+          const toolCall = continuation.contents
+            .find((entry: { role: string }) => entry.role === "model")
+            .parts.find((part: { functionCall?: unknown }) => part.functionCall);
+          expect(toolCall).toMatchObject({
+            functionCall: { name: "bash" },
+            thoughtSignature: PI_PROXY_THOUGHT_SIGNATURE,
+          });
+          if (vendorId === "gemini") {
+            for (const request of captured) {
+              expect(request.url).toBe(
+                `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,
+              );
+              expect(request.headers.get("x-goog-api-key")).toBe(UPSTREAM_API_KEY);
+              expect(request.headers.has("authorization")).toBe(false);
+            }
+          }
+        }
       } finally {
         await proxy.stop(true);
       }
@@ -507,7 +632,6 @@ describe("driver LLM proxy route", () => {
         });
         expect(entry.metadata).toEqual({
           credentialId: CREDENTIAL_ID,
-          driverGeneration: 0,
           driverInstanceId: DRIVER_INSTANCE_ID,
           modelProtocol: "openai-chat-completions",
           projectId: PROJECT_ID,
@@ -1046,10 +1170,21 @@ describe("driver LLM proxy route", () => {
     expect(captured).toHaveLength(0);
   });
 
-  test("rejects grants minted for a stale driver generation", async () => {
-    const { bindings } = await setupFixture({ driverGeneration: 2 });
+  test("rejects the stopped instance's grant after a replacement instance becomes ready", async () => {
+    const { bindings, database } = await setupFixture();
     const captured = captureUpstreamFetch();
-    const grant = await createLlmProxyGrant(bindings, { driverGeneration: 1 });
+    const grant = await createLlmProxyGrant(bindings);
+    expect(
+      await finalizeDriverInstance(bindings, DRIVER_INSTANCE_ID, {
+        connectionId: `llm-proxy-${DRIVER_INSTANCE_ID}`,
+        heartbeatCount: 0,
+        status: "stopped",
+      }),
+    ).toBe(true);
+    await insertDriverInstance(database, "ready", { driverInstanceId: OTHER_DRIVER_INSTANCE_ID });
+    const replacementGrant = await createLlmProxyGrant(bindings, {
+      driverInstanceId: OTHER_DRIVER_INSTANCE_ID,
+    });
 
     const response = await dispatch(
       bindings,
@@ -1061,6 +1196,18 @@ describe("driver LLM proxy route", () => {
 
     expect(response.status).toBe(403);
     expect(captured).toHaveLength(0);
+
+    const replacementResponse = await dispatch(
+      bindings,
+      llmProxyRequest("/v1/messages", {
+        body: JSON.stringify({ model: "claude-sonnet-5" }),
+        headers: { "x-api-key": replacementGrant },
+        method: "POST",
+      }),
+    );
+
+    expect(replacementResponse.status).toBe(200);
+    expect(captured).toHaveLength(1);
   });
 
   test("rejects grants whose project does not own the credential", async () => {
@@ -1197,9 +1344,9 @@ describe("driver LLM proxy route", () => {
 
   test("maps upstream failures to 502", async () => {
     const { bindings } = await setupFixture();
-    globalThis.fetch = (async () => {
+    globalThis.fetch = async () => {
       throw new Error("boom");
-    }) as typeof fetch;
+    };
     const grant = await createLlmProxyGrant(bindings);
 
     const response = await dispatch(
