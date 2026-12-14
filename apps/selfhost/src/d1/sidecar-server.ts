@@ -46,13 +46,13 @@ export function createSidecarHandler(deps: {
 
 export function startSidecarServer(cfg: SelfHostConfig): SidecarHandle {
   const database = new SidecarDatabase(sidecarDbPath(cfg));
-  const server: Server = Bun.serve({
+  const server: Server<undefined> = Bun.serve({
     hostname: cfg.sidecar.host,
     port: cfg.sidecar.port,
     fetch: createSidecarHandler({ database, token: cfg.internalToken }),
   });
   return {
-    port: server.port,
+    port: server.port ?? cfg.sidecar.port,
     async stop(force = true) {
       server.stop(force);
       await database.closeGracefully();

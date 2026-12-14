@@ -219,7 +219,8 @@ function findRunFailed(events: readonly ThreadEventEntry[]): ThreadEventEntry | 
 // POST …/responses mirrors the OpenAI Responses shape, because every openai catalog preset
 // (pkgs/runtime-catalog/src/catalog.ts:263-311, model gpt-5.6-sol picked per brief §B.5
 // "first valid") declares protocol openai-responses, so the pi provider is booted with
-// api:"openai-responses" (runtime-vendor-proxy-env.builder.ts:138-151 + PI_API_BY_PROTOCOL:87-92)
+// api:"openai-responses" (protocol mapping in buildModelConnection,
+// runtime-model-connection.builder.ts)
 // and the worker forwards …/responses to credential.api_base. Assistant text is the LAST user
 // message verbatim so the echo-token instruction round-trips. Any model name is accepted; zero
 // real credentials.
