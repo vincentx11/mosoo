@@ -24,7 +24,7 @@ import { createTestD1Pair } from "./helpers/d1-pair";
 
 const MIGRATION_DIR = join(import.meta.dir, "../../../pkgs/db/drizzle");
 const migrationFile = readdirSync(MIGRATION_DIR)
-  .filter((name) => name.startsWith("0020_") && name.endsWith(".sql"))
+  .filter((name) => name.includes("queue-delivery") && name.endsWith(".sql"))
   .sort()[0];
 if (!migrationFile) throw new Error("queue_delivery migration not found");
 const QUEUE_DELIVERY_SQL = readFileSync(join(MIGRATION_DIR, migrationFile), "utf8");

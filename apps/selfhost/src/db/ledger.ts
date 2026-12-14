@@ -78,6 +78,19 @@ export function listLocalMigrations(dir: string): { name: string; sql: string }[
   return entries.map((name) => ({ name, sql: readFileSync(join(dir, name), "utf8") }));
 }
 
+// Upstream claimed migration slot 0020 (session-thought-lookup) in the 2026-11-23
+// merge of main, so our queue-delivery migration was renumbered 0020 -> 0021. Its SQL
+// body is byte-identical (regenerated with drizzle-kit on top of main's schema state).
+// Databases that already applied it still record the old file name in the ledger table;
+// map that name to the renumbered file so the append-only guard recognises the record
+// and the pending list does not re-apply it. No deployed ledger rows are rewritten.
+const APPLIED_NAME_ALIASES: Record<string, string | undefined> = {
+  "0020_selfhost-queue-delivery.sql": "0021_selfhost-queue-delivery.sql",
+};
+const ALIAS_SOURCES: Record<string, string | undefined> = Object.fromEntries(
+  Object.entries(APPLIED_NAME_ALIASES).map(([oldName, newName]) => [newName, oldName]),
+);
+
 export function findPendingMigrations(local: string[], applied: string[], dir?: string): string[] {
   // Empty-local guard: mirrors prod-migrations.ts:60. A wrong --migrations-dir must
   // never silently no-op past the append-only gate — if we saw zero local files but
@@ -92,12 +105,20 @@ export function findPendingMigrations(local: string[], applied: string[], dir?: 
   // Append-only guard: if production has names we don't recognise, refuse to run.
   // Mirrors prod-migrations.ts:54-68; the error message matches the /unknown/iu assertion.
   const localNames = new Set(local);
-  const unknown = applied.filter((name) => !localNames.has(name));
+  const unknown = applied.filter((name) => {
+    if (localNames.has(name)) return false;
+    const alias = APPLIED_NAME_ALIASES[name];
+    return alias === undefined || !localNames.has(alias);
+  });
   if (unknown.length > 0) {
     throw new Error(`Unknown migrations applied remotely: ${unknown.join(", ")}`);
   }
   const appliedNames = new Set(applied);
-  return local.filter((name) => !appliedNames.has(name));
+  return local.filter((name) => {
+    if (appliedNames.has(name)) return false;
+    const source = ALIAS_SOURCES[name];
+    return source === undefined || !appliedNames.has(source);
+  });
 }
 
 /**
