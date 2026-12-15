@@ -23,7 +23,7 @@
     "@types/bun": "^1.4.0",
     "@types/node": "^26.6.5",
     "typescript": "^6.0.3",
-    "vite-plus": "1.1.0",
+    "vite-plus": "1.5.1",
     "workerd": "^1.20260811.1"
   }
 }
